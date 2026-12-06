@@ -1,27 +1,79 @@
 import { useEffect, useState } from 'react';
-import { ConflictBadge } from './components/common';
+import { ConflictBadge, DatePicker, DateText, ReadOnlyNotice } from './components/common';
+import { sortTimeline } from './lib/derive';
+import type { GameDate } from './lib/types';
 import { SearchPalette } from './components/SearchPalette';
 import { EntityEditor } from './pages/EntityEditor';
 import { EntityPage } from './pages/EntityPage';
 import { SetupPage } from './pages/SetupPage';
 import { TimelineEditor } from './pages/TimelineEditor';
-import { HomePage, TimelineEntryPage, TimelinePage } from './pages/TimelinePages';
+import { DraftsPage, HomePage, TimelineEntryPage, TimelinePage } from './pages/TimelinePages';
 import { TypeListPage } from './pages/TypeListPage';
 import { href, useRoute, type Route } from './router';
 import { useCampaign } from './store';
 
-function Page({ route }: { route: Route }) {
+function Page({ route, readOnly }: { route: Route; readOnly: boolean }) {
   const [a, b, c] = route.parts;
+  const editing = a === 'new' || c === 'edit' || (a === 'timeline' && b === 'new');
+  if (editing && readOnly) return <ReadOnlyNotice />;
+  if (a === 'drafts') return <DraftsPage />;
   if (a === 'type' && b) return <TypeListPage key={b} typeId={b} />;
-  if (a === 'new' && b) return <EntityEditor key={'new' + b} typeId={b} parentId={route.query.get('parent') ?? undefined} />;
+  if (a === 'new' && b) return <EntityEditor key={`new-${b}-${route.nonce}`} typeId={b} parentId={route.query.get('parent') ?? undefined} />;
   if (a === 'entity' && b && c === 'edit') return <EntityEditor key={'edit' + b} id={b} />;
   if (a === 'entity' && b) return <EntityPage key={b} id={b} />;
-  if (a === 'timeline' && b === 'new') return <TimelineEditor key="new-entry" />;
+  if (a === 'timeline' && b === 'new') return <TimelineEditor key={`new-entry-${route.nonce}`} />;
   if (a === 'timeline' && b && c === 'edit') return <TimelineEditor key={'edit' + b} id={b} />;
   if (a === 'timeline' && b) return <TimelineEntryPage key={b} id={b} />;
   if (a === 'timeline') return <TimelinePage />;
   if (a === 'setup') return <SetupPage />;
   return <HomePage />;
+}
+
+/** "Viewing: now / as of <date>" control. While a date is set, everything is read-only. */
+function TimeBar() {
+  const c = useCampaign();
+  const [picking, setPicking] = useState(false);
+  const latest = sortTimeline(c.settings.calendar, c.timeline).at(-1)?.date;
+  const [date, setDate] = useState<GameDate>(() => c.asOf ?? latest ?? { year: 1492, month: 0, day: 1 });
+  if (c.asOf) {
+    return (
+      <div className="timebar past">
+        <span>
+          Viewing the story as of <strong><DateText date={c.asOf} /></strong> · read-only
+        </span>
+        <DatePicker value={c.asOf} onChange={(d) => c.setAsOf(d)} />
+        <button className="btn small" onClick={() => c.setAsOf(null)}>
+          Return to now
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="timebar">
+      {picking ? (
+        <>
+          <span className="muted">View the story as of</span>
+          <DatePicker value={date} onChange={setDate} />
+          <button
+            className="btn small primary"
+            onClick={() => {
+              c.setAsOf(date);
+              setPicking(false);
+            }}
+          >
+            View
+          </button>
+          <button className="btn small ghost" onClick={() => setPicking(false)}>
+            Cancel
+          </button>
+        </>
+      ) : (
+        <button className="btn small ghost" onClick={() => setPicking(true)} title="See every entry as it was on a given date">
+          Viewing: now ▾
+        </button>
+      )}
+    </div>
+  );
 }
 
 export function App() {
@@ -69,8 +121,13 @@ export function App() {
         <a href={href.timeline()} className={a === 'timeline' ? 'active' : ''}>
           Timeline <ConflictBadge count={totalConflicts} />
         </a>
-        <a href={href.newEntry()} className="small-link">
-          + New timeline entry
+        {!c.readOnly && (
+          <a href={href.newEntry()} className="small-link">
+            + New timeline entry
+          </a>
+        )}
+        <a href={href.drafts()} className={a === 'drafts' ? 'active' : ''}>
+          Drafts <span className="count">{c.drafts.length}</span>
         </a>
         <div className="nav-spacer" />
         <a href={href.setup()} className={a === 'setup' ? 'active' : ''}>
@@ -78,7 +135,8 @@ export function App() {
         </a>
       </nav>
       <main>
-        <Page route={route} />
+        <TimeBar key={c.asOf ? 'past' : 'now'} />
+        <Page route={route} readOnly={c.readOnly} />
       </main>
       {searching && <SearchPalette onClose={() => setSearching(false)} />}
     </div>

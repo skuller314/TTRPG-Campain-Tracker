@@ -219,3 +219,18 @@ details.type-editor[open] > summary { margin-bottom: 8px; }
   .page { padding: 16px; }
   .tl-item { grid-template-columns: 1fr; gap: 4px; }
 }
+
+/* Drafts, date view, fields */
+.draft-tag {
+  font-size: 0.72rem; padding: 1px 8px; border-radius: 10px;
+  color: var(--accent-2); border: 1px dashed var(--accent-2);
+}
+.timebar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 32px; border-bottom: 1px solid var(--border); min-height: 44px; }
+.timebar.past { background: rgba(127, 179, 213, 0.12); border-bottom-color: rgba(127, 179, 213, 0.45); }
+.tl-item.future { opacity: 0.4; }
+.field { display: flex; flex-direction: column; gap: 4px; font-size: 0.9em; }
+.field-label { color: var(--muted); }
+.type-checks { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.type-checks label { display: inline-flex; align-items: center; gap: 4px; color: var(--text); }
+.where { display: inline; }
+.card.notice.row { display: flex; }

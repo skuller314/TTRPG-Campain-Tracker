@@ -127,14 +127,23 @@ function FieldRow({
           />
         )}
         {field.kind === 'ref' && (
-          <select value={field.refTypeId ?? ''} onChange={(e) => onChange({ ...field, refTypeId: e.target.value || undefined })}>
-            <option value="">Any type</option>
+          <div className="type-checks" title="Which kinds of entries this can point to (none ticked = any)">
             {types.map((t) => (
-              <option key={t.id} value={t.id}>
+              <label key={t.id} className="inline small">
+                <input
+                  type="checkbox"
+                  checked={field.refTypeIds?.includes(t.id) ?? false}
+                  onChange={(e) => {
+                    const cur = new Set(field.refTypeIds ?? []);
+                    if (e.target.checked) cur.add(t.id);
+                    else cur.delete(t.id);
+                    onChange({ ...field, refTypeIds: [...cur] });
+                  }}
+                />
                 {t.name}
-              </option>
+              </label>
             ))}
-          </select>
+          </div>
         )}
       </td>
       <td title="Changes over time via timeline entries">
@@ -143,7 +152,7 @@ function FieldRow({
       <td title="Can hold several values (e.g. multiple factions)">
         <input type="checkbox" checked={field.multi} onChange={(e) => onChange({ ...field, multi: e.target.checked })} />
       </td>
-      <td title="Counts as this entry's location for 'Present here'">
+      <td title="This entry's location. It may point to a place, or to a group/character it travels with.">
         <input
           type="checkbox"
           disabled={field.kind !== 'ref'}

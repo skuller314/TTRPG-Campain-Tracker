@@ -1,12 +1,17 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { DatePicker, EntityLink, Picker, StateView, TypeTag, ValueView } from '../components/common';
 import { compareDates } from '../lib/calendar';
 import { db } from '../lib/db';
-import { derive, sortTimeline, valueBefore } from '../lib/derive';
+import { derive, resolveWhere, sortTimeline, valueBefore, type Whereabouts } from '../lib/derive';
 import { detectReferences } from '../lib/references';
 import { newId, type Change, type FieldState, type TimelineEntry, type Value } from '../lib/types';
 import { href, navigate } from '../router';
 import { useCampaign } from '../store';
+import { useAutosaveDraft } from '../useDraft';
+
+function isBlankEntry(t: TimelineEntry): boolean {
+  return !t.summary.trim() && t.changes.length === 0;
+}
 
 function single(s: FieldState): Value | null {
   return Array.isArray(s) ? (s[0] ?? null) : s;
@@ -33,13 +38,15 @@ function ChangeRow({
 
   // The field's value just before this change, given everything earlier in the timeline
   // and earlier changes in this same entry.
-  const before = useMemo<FieldState>(
-    () =>
-      entity && field
-        ? valueBefore(c.settings.calendar, c.types, c.entities, c.timeline, draft, index, entity.id, field.id)
-        : null,
-    [c, draft, index, entity, field],
-  );
+  const { before, fromWhere } = useMemo<{ before: FieldState; fromWhere: Whereabouts | null }>(() => {
+    if (!entity || !field) return { before: null, fromWhere: null };
+    const others = c.timeline.filter((t) => t.id !== draft.id);
+    const d = derive(c.settings.calendar, c.types, c.entities, [...others, draft], { stop: { entryId: draft.id, changeIndex: index } });
+    const fromWhere = field.isLocation
+      ? resolveWhere({ entityById: c.entityById, typeById: c.typeById, current: d.current }, entity.id)
+      : null;
+    return { before: d.current.get(entity.id)?.[field.id] ?? null, fromWhere };
+  }, [c, draft, index, entity, field]);
 
   if (!change.entityId) {
     return (
@@ -89,6 +96,12 @@ function ChangeRow({
             <span className="sep">–</span>
             <span className="from">
               <ValueView value={change.from} />
+              {fromWhere && fromWhere.via.length > 0 && fromWhere.place && (
+                <span className="muted small">
+                  {' '}
+                  (at <EntityLink id={fromWhere.place} />)
+                </span>
+              )}
             </span>
             <span className="muted">changed to</span>
             {change.to ? (
@@ -102,7 +115,7 @@ function ChangeRow({
               <Picker
                 placeholder={field.kind === 'ref' ? 'Search…' : 'Choose or write…'}
                 autoFocus
-                typeId={field.kind === 'ref' ? field.refTypeId : undefined}
+                typeIds={field.kind === 'ref' ? field.refTypeIds : undefined}
                 allowEntities={field.kind === 'ref'}
                 choices={field.kind === 'choice' ? field.options : undefined}
                 allowWriteIn
@@ -146,7 +159,7 @@ function ChangeRow({
               <Picker
                 placeholder="Search…"
                 autoFocus
-                typeId={field.kind === 'ref' ? field.refTypeId : undefined}
+                typeIds={field.kind === 'ref' ? field.refTypeIds : undefined}
                 allowEntities={field.kind === 'ref'}
                 choices={field.kind === 'choice' ? field.options : undefined}
                 allowWriteIn
@@ -181,7 +194,9 @@ export function TimelineEditor({ id }: { id?: string }) {
   const c = useCampaign();
   const cal = c.settings.calendar;
   const existing = id ? c.timelineById.get(id) : undefined;
+  const saved = id ? c.draftById.get(id) : undefined;
   const [draft, setDraft] = useState<TimelineEntry>(() => {
+    if (saved?.kind === 'timeline') return structuredClone(saved.data);
     if (existing) return structuredClone(existing);
     const sorted = sortTimeline(cal, c.timeline);
     const last = sorted[sorted.length - 1];
@@ -201,13 +216,17 @@ export function TimelineEditor({ id }: { id?: string }) {
     };
   });
   const [error, setError] = useState('');
+  const onFirstSave = useCallback(() => {
+    if (!existing) history.replaceState(null, '', `#/timeline/${draft.id}/edit`);
+  }, [existing, draft.id]);
+  const { finish } = useAutosaveDraft('timeline', draft, existing, isBlankEntry, onFirstSave);
 
   const liveConflicts = useMemo(() => {
     const others = c.timeline.filter((t) => t.id !== draft.id);
     return derive(cal, c.types, c.entities, [...others, draft]).conflicts;
   }, [c, cal, draft]);
 
-  if (id && !existing) return <div className="page"><p>That timeline entry doesn’t exist.</p></div>;
+  if (id && !existing && !saved) return <div className="page"><p>That timeline entry or draft doesn’t exist.</p></div>;
 
   const updateChange = (i: number, ch: Change) =>
     setDraft((d) => ({ ...d, changes: d.changes.map((x, j) => (j === i ? ch : x)) }));
@@ -218,21 +237,36 @@ export function TimelineEditor({ id }: { id?: string }) {
       changes: [...d.changes, { id: newId(), entityId: '', fieldId: '', op: 'set', from: null, to: null }],
     }));
 
-  const save = async () => {
+  const commit = async () => {
     if (!draft.summary.trim()) return setError('A summary is required.');
     const complete = draft.changes.filter((ch) => ch.entityId && ch.fieldId && ch.to);
     const dropped = draft.changes.length - complete.length;
-    if (dropped && !confirm(`${dropped} unfinished change${dropped === 1 ? '' : 's'} will be discarded. Save anyway?`)) return;
+    if (dropped && !confirm(`${dropped} unfinished change${dropped === 1 ? '' : 's'} will be discarded. Commit anyway?`)) return;
     // References recomputed only when the summary text itself was edited.
     const summaryChanged = !existing || existing.summary !== draft.summary;
     const refs = summaryChanged ? detectReferences(draft.summary, c.entities) : draft.refs;
-    await db.timeline.put({ ...draft, changes: complete, refs, updatedAt: Date.now() });
+    finish();
+    await db.transaction('rw', db.timeline, db.drafts, async () => {
+      await db.timeline.put({ ...draft, changes: complete, refs, updatedAt: Date.now() });
+      await db.drafts.delete(draft.id);
+    });
     navigate(`/timeline/${draft.id}`);
+  };
+
+  const discard = async () => {
+    if (!confirm(existing ? 'Discard your unsaved edits?' : 'Discard this new timeline entry?')) return;
+    finish();
+    await db.drafts.delete(draft.id);
+    navigate(existing ? `/timeline/${existing.id}` : '/timeline');
   };
 
   const remove = async () => {
     if (!existing || !confirm('Delete this timeline entry and all its changes?')) return;
-    await db.timeline.delete(existing.id);
+    finish();
+    await db.transaction('rw', db.timeline, db.drafts, async () => {
+      await db.timeline.delete(existing.id);
+      await db.drafts.delete(existing.id);
+    });
     navigate('/timeline');
   };
 
@@ -240,7 +274,11 @@ export function TimelineEditor({ id }: { id?: string }) {
     <div className="page editor">
       <div className="page-head">
         <h1>{existing ? 'Edit timeline entry' : 'New timeline entry'}</h1>
+        <span className="draft-tag">Draft</span>
       </div>
+      <p className="muted small">
+        Kept as a draft automatically, even if you click a link. Its changes don’t affect anyone until you commit.
+      </p>
       {error && <p className="error">{error}</p>}
       <div className="form-grid">
         <label>
@@ -263,8 +301,8 @@ export function TimelineEditor({ id }: { id?: string }) {
           {draft.kind === 'session' ? 'Session name' : 'Title (optional)'}
           <input value={draft.sessionName} onChange={(e) => setDraft({ ...draft, sessionName: e.target.value })} />
         </label>
-        <label>
-          In-world date *
+        <div className="field">
+          <span className="field-label">In-world date *</span>
           <DatePicker
             value={draft.date}
             onChange={(date) =>
@@ -275,7 +313,7 @@ export function TimelineEditor({ id }: { id?: string }) {
               }))
             }
           />
-        </label>
+        </div>
         <label>
           Order within the day <span className="muted small">(lower first)</span>
           <input type="number" value={draft.order} onChange={(e) => setDraft({ ...draft, order: Number(e.target.value) || 0 })} />
@@ -288,7 +326,7 @@ export function TimelineEditor({ id }: { id?: string }) {
           rows={12}
           value={draft.summary}
           onChange={(e) => setDraft({ ...draft, summary: e.target.value })}
-          placeholder="What happened. Names of entries typed here are linked when you save."
+          placeholder="What happened. Names of entries typed here are linked when you commit."
         />
       </label>
 
@@ -311,15 +349,18 @@ export function TimelineEditor({ id }: { id?: string }) {
       </fieldset>
 
       <div className="actions">
-        <button className="btn primary" onClick={save}>
-          Save
+        <button className="btn primary" onClick={commit}>
+          Commit
         </button>
-        <a className="btn" href={existing ? href.entry(existing.id) : href.timeline()}>
-          Cancel
+        <a className="btn" href={existing ? href.entry(existing.id) : href.drafts()}>
+          Keep as draft &amp; close
         </a>
+        <button className="btn" onClick={discard}>
+          Discard draft
+        </button>
         {existing && (
           <button className="btn danger right" onClick={remove}>
-            Delete
+            Delete entry
           </button>
         )}
       </div>

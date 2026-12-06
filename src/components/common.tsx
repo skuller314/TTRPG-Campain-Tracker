@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { clampDate, formatDate, weekdayOf } from '../lib/calendar';
+import type { Whereabouts } from '../lib/derive';
 import { searchEntities } from '../lib/search';
 import type { Entity, FieldDef, FieldState, GameDate, TimelineEntry, Value } from '../lib/types';
 import { href } from '../router';
@@ -130,7 +131,7 @@ interface PickerOption {
  */
 export function Picker({
   placeholder,
-  typeId,
+  typeIds,
   choices,
   allowEntities = true,
   allowWriteIn = false,
@@ -139,7 +140,8 @@ export function Picker({
   exclude,
 }: {
   placeholder: string;
-  typeId?: string;
+  /** restrict entry results to these types (undefined or empty = any type) */
+  typeIds?: string[];
   choices?: string[];
   allowEntities?: boolean;
   allowWriteIn?: boolean;
@@ -160,7 +162,7 @@ export function Picker({
       if (!ql || ch.toLowerCase().includes(ql)) out.push({ key: 'c:' + ch, label: ch, value: { t: 'text', v: ch } });
     }
     if (allowEntities) {
-      const pool = c.entities.filter((e) => (!typeId || e.typeId === typeId) && !exclude?.has(e.id));
+      const pool = c.entities.filter((e) => (!typeIds?.length || typeIds.includes(e.typeId)) && !exclude?.has(e.id));
       const hits = ql
         ? searchEntities(pool, q, 12).map((h) => ({ e: h.entity, alias: h.viaAlias }))
         : [...pool].sort((a, b) => a.name.localeCompare(b.name)).slice(0, 12).map((e) => ({ e, alias: undefined }));
@@ -177,7 +179,7 @@ export function Picker({
       out.push({ key: 'w', label: `Use “${q.trim()}” as written`, sub: 'one-off text', value: { t: 'text', v: q.trim() } });
     }
     return out;
-  }, [q, choices, allowEntities, allowWriteIn, c.entities, c.typeById, typeId, exclude]);
+  }, [q, choices, allowEntities, allowWriteIn, c.entities, c.typeById, typeIds, exclude]);
 
   const pick = (o: PickerOption) => {
     const v: Value = 'typeId' in o.value ? { t: 'ref', id: o.value.id } : o.value;
@@ -282,7 +284,7 @@ export function FieldValueEditor({
       {(field.multi || list.length === 0) && (
         <Picker
           placeholder={field.kind === 'ref' ? 'Search entries…' : 'Choose or type…'}
-          typeId={field.kind === 'ref' ? field.refTypeId : undefined}
+          typeIds={field.kind === 'ref' ? field.refTypeIds : undefined}
           allowEntities={field.kind === 'ref'}
           choices={field.kind === 'choice' ? field.options : undefined}
           allowWriteIn
@@ -290,6 +292,92 @@ export function FieldValueEditor({
           onPick={add}
         />
       )}
+    </div>
+  );
+}
+
+/** Where something is: the resolved place, plus who/what it is with. */
+export function WhereView({ where }: { where: Whereabouts | undefined }) {
+  if (!where) return <span className="muted">—</span>;
+  const place = where.place ? (
+    <EntityLink id={where.place} />
+  ) : where.text ? (
+    <span className="text-value">{where.text}</span>
+  ) : (
+    <span className="muted">{where.cycle ? 'unknown (loop)' : 'unknown'}</span>
+  );
+  if (!where.via.length) return place;
+  return (
+    <span className="where">
+      {place}{' '}
+      <span className="muted small">
+        with{' '}
+        {where.via.map((id, i) => (
+          <span key={id}>
+            {i > 0 && ' › '}
+            <EntityLink id={id} />
+          </span>
+        ))}
+      </span>
+    </span>
+  );
+}
+
+/** Small list of text chips with an input; only the × on a chip removes it. */
+export function ChipInput({
+  values,
+  onChange,
+  placeholder,
+}: {
+  values: string[];
+  onChange: (v: string[]) => void;
+  placeholder?: string;
+}) {
+  const [text, setText] = useState('');
+  const commit = () => {
+    const parts = text.split(',').map((x) => x.trim()).filter(Boolean);
+    if (parts.length) onChange([...values, ...parts.filter((p) => !values.includes(p))]);
+    setText('');
+  };
+  return (
+    <div className="value-editor">
+      {values.map((v, i) => (
+        <span className="chip" key={v + i}>
+          {v}
+          <button type="button" className="chip-x" onClick={() => onChange(values.filter((_, j) => j !== i))} aria-label={`Remove ${v}`}>
+            ×
+          </button>
+        </span>
+      ))}
+      <input
+        value={text}
+        placeholder={placeholder}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ',') {
+            e.preventDefault();
+            commit();
+          }
+        }}
+        onBlur={commit}
+      />
+    </div>
+  );
+}
+
+/** Banner shown on read-only screens while viewing the past. */
+export function ReadOnlyNotice() {
+  const c = useCampaign();
+  if (!c.asOf) return null;
+  return (
+    <div className="page">
+      <p className="card notice">
+        You are viewing the story as of <DateText date={c.asOf} />, which is read-only.{' '}
+        <button className="btn small" onClick={() => c.setAsOf(null)}>
+          Return to now
+        </button>{' '}
+        to edit. Your drafts are kept.
+      </p>
     </div>
   );
 }

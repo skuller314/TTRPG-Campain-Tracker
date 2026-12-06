@@ -51,10 +51,19 @@ Players never see it, so there is no secret/GM-only layer.
 - **Global search** (Ctrl/Cmd+K or /): case-insensitive substring match on names and
   aliases, prefix matches first. No fuzzy matching.
 
+## v1.1 additions
+- **Drafts**: one autosaved draft per entry in a separate table (never searched, linked, or
+  replayed). Editing a committed entry drafts a copy; the committed version stays live.
+- **Carriers**: a location field may point at a place or at a group/character/item. The real
+  place is resolved by following the chain; one group move moves members and their items.
+  Loops are flagged as conflicts. Location history records indirect moves.
+- **As-of view**: global date picker; derivation is cut off at the end of that day; read-only.
+- Pronouns on characters. Chip removal only via its ×. Data migration v1 → v2.
+
 ## 5.5e defaults (editable)
-- Character: Race, Class (static); Life, Location, Factions (multi), Group, Attitude (tracked).
+- Character: Species, Class, Pronouns, Role (static); Life, Location (place or group), Factions (multi), Attitude (tracked).
 - Location: parent (hierarchy); Controlled by (tracked).
-- Faction, Item (Holder, Location tracked), Group.
+- Faction, Item (Owner static; Location = place, character, group or container), Group (Location).
 
 ## Build order
 1. Scaffold, DB, JSON export/import

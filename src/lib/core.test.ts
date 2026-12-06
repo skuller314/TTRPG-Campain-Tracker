@@ -3,6 +3,7 @@ import { compareDates, formatDate, toOrdinal, weekdayOf } from './calendar';
 import { DEFAULT_CALENDAR as cal } from './calendar';
 import { defaultTypes, TYPE_IDS } from './defaults';
 import { connections, derive, descendants, presentAt, valueBefore } from './derive';
+import { migrateTypes } from './migrate';
 import { detectReferences } from './references';
 import { searchEntities } from './search';
 import type { Change, Entity, GameDate, TimelineEntry, Value } from './types';
@@ -110,12 +111,11 @@ describe('derive', () => {
 describe('location presence', () => {
   it('is recursive through sub-locations', () => {
     const r = derive(cal, types, entities, []);
-    const conns = connections(types, entities, r.current);
     expect([...descendants(entities, town.id)].sort()).toEqual([market.id, tavern.id].sort());
-    const here = presentAt(entities, conns, town.id).map((c) => c.entity.name).sort();
+    const here = presentAt(entities, r.where, town.id).map((p) => p.entity.name).sort();
     expect(here).toEqual(['Marty', 'Varric']);
-    expect(presentAt(entities, conns, market.id).map((c) => c.entity.name)).toEqual(['Marty']);
-    expect(presentAt(entities, conns, greymarch.id)).toEqual([]);
+    expect(presentAt(entities, r.where, market.id).map((p) => p.entity.name)).toEqual(['Marty']);
+    expect(presentAt(entities, r.where, greymarch.id)).toEqual([]);
   });
   it('survives parent cycles', () => {
     const a = ent('A', TYPE_IDS.location, { parentId: 'b' });
@@ -127,6 +127,92 @@ describe('location presence', () => {
     const r = derive(cal, types, entities, [s]);
     const members = connections(types, entities, r.current).get(circle.id)!.map((c) => c.entity.name).sort();
     expect(members).toEqual(['Marty', 'Varric']);
+  });
+});
+
+describe('groups and carried items move together', () => {
+  const party = ent('The Party', TYPE_IDS.group, { values: { 'f-grouploc': ref(town.id) } });
+  const ana = ent('Ana', TYPE_IDS.character, { values: { 'f-location': ref(party.id) } });
+  const bo = ent('Bo', TYPE_IDS.character, { values: { 'f-location': ref(party.id) } });
+  const sword = ent('Sunblade', TYPE_IDS.item, { values: { 'f-itemloc': ref(ana.id) } });
+  const all = [...entities, party, ana, bo, sword];
+  const move = entry('move', d(1492, 5, 1), [{ entityId: party.id, fieldId: 'f-grouploc', op: 'set', from: ref(town.id), to: ref(greymarch.id) }]);
+
+  it('members and their items resolve to the group\'s place', () => {
+    const r = derive(cal, types, all, []);
+    expect(r.where.get(ana.id)).toEqual({ place: town.id, via: [party.id] });
+    expect(r.where.get(sword.id)).toEqual({ place: town.id, via: [ana.id, party.id] });
+    expect(presentAt(all, r.where, town.id).map((p) => p.entity.name).sort()).toEqual(
+      ['Ana', 'Bo', 'Marty', 'Sunblade', 'The Party', 'Varric'],
+    );
+    expect(r.withThem.get(party.id)!.sort()).toEqual([ana.id, bo.id].sort());
+    expect(r.withThem.get(ana.id)).toEqual([sword.id]);
+  });
+
+  it('one group move moves everyone, recorded in each history as indirect', () => {
+    const r = derive(cal, types, all, [move]);
+    expect(r.where.get(bo.id)!.place).toBe(greymarch.id);
+    expect(r.where.get(sword.id)!.place).toBe(greymarch.id);
+    expect(r.whereHistory.get(bo.id)).toEqual([{ entry: move, where: { place: greymarch.id, via: [party.id] }, direct: false }]);
+    expect(r.whereHistory.get(party.id)![0].direct).toBe(true);
+    expect(r.whereHistory.get(varric.id)).toBeUndefined();
+  });
+
+  it('leaving the group is one change; items stay with their carrier', () => {
+    const leave = entry('leave', d(1492, 5, 5), [{ entityId: ana.id, fieldId: 'f-location', op: 'set', from: ref(party.id), to: ref(tavern.id) }]);
+    const back = entry('back', d(1492, 5, 9), [{ entityId: party.id, fieldId: 'f-grouploc', op: 'set', from: ref(greymarch.id), to: ref(town.id) }]);
+    const r = derive(cal, types, all, [move, leave, back]);
+    expect(r.conflicts.size).toBe(0);
+    expect(r.where.get(ana.id)).toEqual({ place: tavern.id, via: [] });
+    expect(r.where.get(sword.id)).toEqual({ place: tavern.id, via: [ana.id] }); // still on Ana
+    expect(r.where.get(bo.id)).toEqual({ place: town.id, via: [party.id] });
+    expect(r.whereHistory.get(ana.id)!.map((w) => w.entry.id)).toEqual(['move', 'leave']);
+  });
+
+  it('flags a change that creates a loop', () => {
+    const loop = entry('loop', d(1492, 5, 2), [{ entityId: party.id, fieldId: 'f-grouploc', op: 'set', from: ref(town.id), to: ref(ana.id) }]);
+    const r = derive(cal, types, all, [loop]);
+    expect(r.conflicts.get('loop-0')).toMatch(/loop/);
+    expect(r.where.get(bo.id)!.cycle).toBe(true);
+  });
+
+  it('as-of cutoff applies only entries on or before the date', () => {
+    const leave = entry('leave', d(1492, 5, 5), [{ entityId: ana.id, fieldId: 'f-location', op: 'set', from: ref(party.id), to: ref(tavern.id) }]);
+    const before = derive(cal, types, all, [move, leave], { cutoff: d(1492, 5, 4) });
+    expect([...before.included]).toEqual(['move']);
+    expect(before.where.get(ana.id)!.place).toBe(greymarch.id);
+    const same = derive(cal, types, all, [move, leave], { cutoff: d(1492, 5, 5) });
+    expect(same.where.get(ana.id)!.place).toBe(tavern.id); // end of that day
+    const start = derive(cal, types, all, [move, leave], { cutoff: d(1400, 0, 1) });
+    expect(start.where.get(ana.id)!.place).toBe(town.id);
+  });
+});
+
+describe('migration v1 -> v2', () => {
+  it('converts single targets, adds pronouns, folds unused group/holder fields', () => {
+    const v1 = defaultTypes().map((t) => ({
+      ...t,
+      fields: t.fields.map((f) => {
+        const { refTypeIds, ...rest } = f;
+        return refTypeIds ? { ...rest, refTypeId: refTypeIds[0] } : rest;
+      }),
+    }));
+    v1.find((t) => t.id === TYPE_IDS.character)!.fields = v1
+      .find((t) => t.id === TYPE_IDS.character)!
+      .fields.filter((f) => f.id !== 'f-pronouns')
+      .concat([{ id: 'f-group', name: 'Group', kind: 'ref', tracked: true, multi: false, refTypeId: TYPE_IDS.group }]);
+    const out = migrateTypes(v1, [], [], 1);
+    const ch = out.find((t) => t.id === TYPE_IDS.character)!;
+    expect(ch.fields.some((f) => f.id === 'f-pronouns')).toBe(true);
+    expect(ch.fields.some((f) => f.id === 'f-group')).toBe(false);
+    expect(ch.fields.find((f) => f.id === 'f-location')!.refTypeIds).toEqual([TYPE_IDS.location, TYPE_IDS.group]);
+    expect(out.every((t) => t.fields.every((f) => f.refTypeId === undefined))).toBe(true);
+  });
+  it('keeps a field that already holds data', () => {
+    const v1 = defaultTypes();
+    v1[0].fields.push({ id: 'f-group', name: 'Group', kind: 'ref', tracked: true, multi: false, refTypeIds: [TYPE_IDS.group] });
+    const used = ent('X', TYPE_IDS.character, { values: { 'f-group': ref('g') } });
+    expect(migrateTypes(v1, [used], [], 1)[0].fields.some((f) => f.id === 'f-group')).toBe(true);
   });
 });
 

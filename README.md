@@ -25,20 +25,30 @@ npm test
 
 ## How it works
 
-- **Wiki entries** have a name, aliases (search only), free prose, plain details, and a
-  *starting state* for tracked fields (Life, Location, Factions…).
-- **Auto-references**: when you save prose, any other entry's exact name typed in it is
+- **Wiki entries** have a name, aliases (search only), free prose, plain details (species,
+  class, pronouns…), and a *starting state* for tracked fields (Life, Location, Factions…).
+- **Drafts**: anything you create or edit is saved as a draft automatically, even if you
+  click away mid-edit. Drafts aren't searchable, linkable, or applied to the timeline until
+  you **Commit**. Each entry has at most one draft; find them under **Drafts** in the sidebar.
+- **Auto-references**: when you commit prose, any other entry's exact name typed in it is
   linked. Each page lists **References** and **Referenced by**. Links are only updated
   when you edit that prose, never retroactively.
 - **Locations nest** (city › market › tavern). A location's *Present here* list includes
   everyone in it or any place inside it.
+- **Moving together**: a Location can be a place *or* something that travels — a group
+  (Location: The Party) or, for items, the character carrying them. Pages show the real place
+  ("Luruar Road, with The Party"). Moving the group moves everyone and everything with it,
+  and each one's location history records it ("moved with The Party"). To split off, change
+  that character's Location from the group to a place.
 - **Timeline entries** are sessions or GM events with an in-world date, a summary and a
   list of changes: `+ Add change → pick entry → pick field → (from) changed to (value)`.
   Multi-value fields (Factions) use *joins / leaves*. Written one-off values are allowed.
-- **Conflicts**: if an entry's change no longer matches what earlier entries say (e.g. you
-  backdate a move), that change gets a quiet ⚠ badge. *Re-sync* in the editor fixes it.
+- **Conflicts**: if a change no longer matches what earlier entries say (e.g. you backdate a
+  move), it gets a quiet ⚠ badge. *Re-sync* in the editor fixes it.
+- **Viewing the past**: use *Viewing: now ▾* at the top to pick a date. Every page then shows
+  states, locations and who was where as of the end of that day, read-only.
 - **Search**: `Ctrl/Cmd+K` or `/` searches names and aliases.
 - **Setup**: campaign name, calendar (months, festival days, weekdays, era), entry types
-  and fields, JSON export/import.
+  and fields, JSON export/import. Older exports and existing data are upgraded automatically.
 
 See [PLAN.md](PLAN.md) for the design and what comes next (the query/lookup layer).

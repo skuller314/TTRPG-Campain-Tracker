@@ -1,15 +1,19 @@
 import { useState } from 'react';
 import { ConflictBadge, DateText, EntityLink, EntryTitle, TypeTag, entryLabel } from '../components/common';
+import { db } from '../lib/db';
+import { sortTimeline } from '../lib/derive';
 import { href } from '../router';
 import { useCampaign } from '../store';
-import { ChangeText } from './EntityPage';
+import { ChangeText, DraftBanner } from './EntityPage';
 
 export function TimelinePage() {
   const c = useCampaign();
   const [kind, setKind] = useState<'all' | 'session' | 'event'>('all');
   const [filter, setFilter] = useState('');
   const q = filter.trim().toLowerCase();
-  const list = c.derived.sorted.filter(
+  // All committed entries; when viewing "as of" a date, later ones are shown dimmed.
+  const all = sortTimeline(c.settings.calendar, c.timeline);
+  const list = all.filter(
     (t) =>
       (kind === 'all' || t.kind === kind) &&
       (!q || t.summary.toLowerCase().includes(q) || t.sessionName.toLowerCase().includes(q)),
@@ -21,9 +25,11 @@ export function TimelinePage() {
       <div className="page-head">
         <h1>Timeline</h1>
         <ConflictBadge count={totalConflicts} title="Changes that no longer agree with earlier entries" />
-        <a className="btn primary" href={href.newEntry()}>
-          + New entry
-        </a>
+        {!c.readOnly && (
+          <a className="btn primary" href={href.newEntry()}>
+            + New entry
+          </a>
+        )}
       </div>
       <div className="toolbar">
         <select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
@@ -38,7 +44,7 @@ export function TimelinePage() {
       ) : (
         <ol className="timeline">
           {list.map((t) => (
-            <li key={t.id} className={`tl-item tl-${t.kind}`}>
+            <li key={t.id} className={`tl-item tl-${t.kind}` + (c.derived.included.has(t.id) ? '' : ' future')}>
               <div className="tl-date">
                 <DateText date={t.date} />
               </div>
@@ -47,6 +53,8 @@ export function TimelinePage() {
                   <EntryTitle entry={t} />
                   <ConflictBadge count={c.derived.conflictCount.get(t.id) ?? 0} />
                   {t.changes.length > 0 && <span className="muted small">{t.changes.length} change{t.changes.length === 1 ? '' : 's'}</span>}
+                  {c.draftById.has(t.id) && <span className="draft-tag">draft edits</span>}
+                  {!c.derived.included.has(t.id) && <span className="muted small">after the viewed date</span>}
                 </div>
                 <p className="excerpt">{t.summary.length > 220 ? t.summary.slice(0, 220) + '…' : t.summary}</p>
               </div>
@@ -61,10 +69,18 @@ export function TimelinePage() {
 export function TimelineEntryPage({ id }: { id: string }) {
   const c = useCampaign();
   const entry = c.timelineById.get(id);
-  if (!entry) return <div className="page"><p>That timeline entry doesn’t exist.</p></div>;
-  const idx = c.derived.sorted.findIndex((t) => t.id === id);
-  const prev = c.derived.sorted[idx - 1];
-  const next = c.derived.sorted[idx + 1];
+  if (!entry) {
+    return (
+      <div className="page">
+        <p>That timeline entry doesn’t exist{c.draftById.has(id) ? ' yet — it is still a draft' : ''}.</p>
+        {c.draftById.has(id) && <a href={href.editEntry(id)}>Open the draft</a>}
+      </div>
+    );
+  }
+  const all = sortTimeline(c.settings.calendar, c.timeline);
+  const idx = all.findIndex((t) => t.id === id);
+  const prev = all[idx - 1];
+  const next = all[idx + 1];
 
   return (
     <div className="page">
@@ -77,10 +93,16 @@ export function TimelineEntryPage({ id }: { id: string }) {
         <h1>{entryLabel(entry)}</h1>
         <span className={`kind kind-${entry.kind}`}>{entry.kind === 'session' ? 'Session' : 'Event'}</span>
         <ConflictBadge count={c.derived.conflictCount.get(entry.id) ?? 0} />
-        <a className="btn" href={href.editEntry(entry.id)}>
-          Edit
-        </a>
+        {!c.readOnly && (
+          <a className="btn" href={href.editEntry(entry.id)}>
+            {c.draftById.has(entry.id) ? 'Resume draft' : 'Edit'}
+          </a>
+        )}
       </div>
+      <DraftBanner id={entry.id} kind="timeline" />
+      {!c.derived.included.has(entry.id) && (
+        <p className="card notice">This entry is after the date you’re viewing, so its changes aren’t applied.</p>
+      )}
       <p className="muted">
         <DateText date={entry.date} />
       </p>
@@ -195,6 +217,66 @@ export function HomePage() {
           )}
         </section>
       </div>
+    </div>
+  );
+}
+
+export function DraftsPage() {
+  const c = useCampaign();
+  return (
+    <div className="page">
+      <div className="page-head">
+        <h1>Drafts</h1>
+      </div>
+      <p className="muted small">
+        Work in progress. Drafts aren’t searchable, aren’t linked from other pages, and don’t affect the timeline
+        until you commit them. Each entry has at most one draft.
+      </p>
+      {c.drafts.length === 0 ? (
+        <p className="muted">No drafts.</p>
+      ) : (
+        <table className="list">
+          <thead>
+            <tr>
+              <th>Draft</th>
+              <th>Kind</th>
+              <th>Last edited</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {c.drafts.map((d) => {
+              const label =
+                d.kind === 'entity'
+                  ? d.data.name.trim() || `Untitled ${c.typeById.get(d.data.typeId)?.name ?? 'entry'}`
+                  : d.data.sessionName.trim() || d.data.summary.trim().slice(0, 50) || 'Untitled timeline entry';
+              const open = d.kind === 'entity' ? href.editEntity(d.id) : href.editEntry(d.id);
+              return (
+                <tr key={d.id}>
+                  <td>
+                    {c.readOnly ? label : <a href={open}>{label}</a>}
+                  </td>
+                  <td>
+                    {d.isNew ? 'New ' : 'Edits to '}
+                    {d.kind === 'entity' ? (c.typeById.get(d.data.typeId)?.name ?? 'entry').toLowerCase() : d.data.kind}
+                  </td>
+                  <td className="muted small">{new Date(d.updatedAt).toLocaleString()}</td>
+                  <td className="nowrap">
+                    {!c.readOnly && (
+                      <a className="btn small" href={open}>
+                        Resume
+                      </a>
+                    )}{' '}
+                    <button className="btn small ghost" onClick={() => confirm(`Discard the draft “${label}”?`) && db.drafts.delete(d.id)}>
+                      Discard
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
     </div>
   );
 }

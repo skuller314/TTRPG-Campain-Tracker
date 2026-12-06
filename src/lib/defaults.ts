@@ -20,6 +20,14 @@ export function defaultTypes(): EntityType[] {
       fields: [
         { id: 'f-species', name: 'Species', kind: 'text', tracked: false, multi: false },
         { id: 'f-class', name: 'Class', kind: 'text', tracked: false, multi: false },
+        {
+          id: 'f-pronouns',
+          name: 'Pronouns',
+          kind: 'choice',
+          tracked: false,
+          multi: false,
+          options: ['she/her', 'he/him', 'they/them'],
+        },
         { id: 'f-role', name: 'Role', kind: 'text', tracked: false, multi: false },
         {
           id: 'f-life',
@@ -35,11 +43,10 @@ export function defaultTypes(): EntityType[] {
           kind: 'ref',
           tracked: true,
           multi: false,
-          refTypeId: TYPE_IDS.location,
+          refTypeIds: [TYPE_IDS.location, TYPE_IDS.group],
           isLocation: true,
         },
-        { id: 'f-factions', name: 'Factions', kind: 'ref', tracked: true, multi: true, refTypeId: TYPE_IDS.faction },
-        { id: 'f-group', name: 'Group', kind: 'ref', tracked: true, multi: false, refTypeId: TYPE_IDS.group },
+        { id: 'f-factions', name: 'Factions', kind: 'ref', tracked: true, multi: true, refTypeIds: [TYPE_IDS.faction] },
         {
           id: 'f-attitude',
           name: 'Attitude',
@@ -58,7 +65,7 @@ export function defaultTypes(): EntityType[] {
       order: 1,
       fields: [
         { id: 'f-loctype', name: 'Kind', kind: 'text', tracked: false, multi: false },
-        { id: 'f-control', name: 'Controlled by', kind: 'ref', tracked: true, multi: false, refTypeId: TYPE_IDS.faction },
+        { id: 'f-control', name: 'Controlled by', kind: 'ref', tracked: true, multi: false, refTypeIds: [TYPE_IDS.faction] },
         {
           id: 'f-locstate',
           name: 'Condition',
@@ -77,8 +84,8 @@ export function defaultTypes(): EntityType[] {
       order: 2,
       fields: [
         { id: 'f-goal', name: 'Goal', kind: 'text', tracked: false, multi: false },
-        { id: 'f-leader', name: 'Leader', kind: 'ref', tracked: true, multi: false, refTypeId: TYPE_IDS.character },
-        { id: 'f-base', name: 'Base', kind: 'ref', tracked: true, multi: false, refTypeId: TYPE_IDS.location },
+        { id: 'f-leader', name: 'Leader', kind: 'ref', tracked: true, multi: false, refTypeIds: [TYPE_IDS.character] },
+        { id: 'f-base', name: 'Base', kind: 'ref', tracked: true, multi: false, refTypeIds: [TYPE_IDS.location] },
         {
           id: 'f-standing',
           name: 'Standing with party',
@@ -104,14 +111,14 @@ export function defaultTypes(): EntityType[] {
           multi: false,
           options: ['Common', 'Uncommon', 'Rare', 'Very Rare', 'Legendary', 'Artifact'],
         },
-        { id: 'f-holder', name: 'Holder', kind: 'ref', tracked: true, multi: false, refTypeId: TYPE_IDS.character },
+        { id: 'f-owner', name: 'Owner', kind: 'ref', tracked: false, multi: false, refTypeIds: [TYPE_IDS.character, TYPE_IDS.faction] },
         {
           id: 'f-itemloc',
           name: 'Location',
           kind: 'ref',
           tracked: true,
           multi: false,
-          refTypeId: TYPE_IDS.location,
+          refTypeIds: [TYPE_IDS.location, TYPE_IDS.character, TYPE_IDS.group, TYPE_IDS.item],
           isLocation: true,
         },
       ],
@@ -129,7 +136,7 @@ export function defaultTypes(): EntityType[] {
           kind: 'ref',
           tracked: true,
           multi: false,
-          refTypeId: TYPE_IDS.location,
+          refTypeIds: [TYPE_IDS.location, TYPE_IDS.group],
           isLocation: true,
         },
       ],

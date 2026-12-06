@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { EntityLink, StateView } from '../components/common';
+import { EntityLink, StateView, WhereView } from '../components/common';
 import type { Entity } from '../lib/types';
 import { href } from '../router';
 import { useCampaign } from '../store';
@@ -74,7 +74,11 @@ export function TypeListPage({ typeId }: { typeId: string }) {
                   {type.hierarchical && <td>{e.parentId ? <EntityLink id={e.parentId} /> : <span className="muted">—</span>}</td>}
                   {cols.map((f) => (
                     <td key={f.id}>
-                      <StateView state={f.tracked ? state[f.id] : e.values[f.id]} />
+                      {f.isLocation && f.tracked ? (
+                        <WhereView where={c.derived.where.get(e.id)} />
+                      ) : (
+                        <StateView state={f.tracked ? state[f.id] : e.values[f.id]} />
+                      )}
                     </td>
                   ))}
                 </tr>

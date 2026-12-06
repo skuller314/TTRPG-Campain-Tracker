@@ -12,9 +12,15 @@ export interface FieldDef {
   multi: boolean;
   /** for 'choice' fields */
   options?: string[];
-  /** for 'ref' fields: the entity type id the value must point to (undefined = any type) */
+  /** for 'ref' fields: entity types the value may point to (empty/undefined = any type) */
+  refTypeIds?: string[];
+  /** @deprecated pre-v2 single target type; migrated to refTypeIds */
   refTypeId?: string;
-  /** marks the field used for "who is present at this location" */
+  /**
+   * Marks the field that says where this entry is. It may point at a place (an entry of a
+   * nested type, e.g. Location) or at something else that has a location (a group, a
+   * character carrying an item). The real place is found by following that chain.
+   */
   isLocation?: boolean;
 }
 
@@ -105,7 +111,17 @@ export interface Settings {
   id: 'main';
   campaignName: string;
   calendar: CalendarConfig;
+  /** data layout version, used for migrations */
+  schemaVersion?: number;
 }
+
+/**
+ * Work in progress. Exactly one per entry (keyed by the entry's id). Drafts live in their own
+ * table: they are never searched, auto-linked, or applied to the timeline until committed.
+ */
+export type Draft =
+  | { id: string; kind: 'entity'; isNew: boolean; data: Entity; updatedAt: number }
+  | { id: string; kind: 'timeline'; isNew: boolean; data: TimelineEntry; updatedAt: number };
 
 export function newId(): string {
   return crypto.randomUUID();

@@ -3,29 +3,32 @@ import { useEffect, useState } from 'react';
 export interface Route {
   parts: string[];
   query: URLSearchParams;
+  /** increments on every navigation, so revisiting the same address gives a fresh page */
+  nonce: number;
 }
 
-function parse(hash: string): Route {
+function parse(hash: string, nonce: number): Route {
   const raw = hash.replace(/^#\/?/, '');
   const [path, qs = ''] = raw.split('?');
   return {
     parts: path.split('/').filter(Boolean).map(decodeURIComponent),
     query: new URLSearchParams(qs),
+    nonce,
   };
 }
 
 /** Minimal hash router: "#/entity/123?x=1" -> { parts: ["entity","123"], query }. */
 export function useRoute(): Route {
-  const [hash, setHash] = useState(() => window.location.hash);
+  const [state, setState] = useState(() => ({ hash: window.location.hash, nonce: 0 }));
   useEffect(() => {
     const on = () => {
-      setHash(window.location.hash);
+      setState((s) => ({ hash: window.location.hash, nonce: s.nonce + 1 }));
       window.scrollTo(0, 0);
     };
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);
   }, []);
-  return parse(hash);
+  return parse(state.hash, state.nonce);
 }
 
 export function navigate(path: string): void {
@@ -43,4 +46,5 @@ export const href = {
   editEntry: (id: string) => `#/timeline/${id}/edit`,
   newEntry: () => '#/timeline/new',
   setup: () => '#/setup',
+  drafts: () => '#/drafts',
 };

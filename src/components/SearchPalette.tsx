@@ -16,6 +16,13 @@ export function useKeyFacts() {
     if (e.parentId) parts.push('in ' + (c.entityById.get(e.parentId)?.name ?? '?'));
     for (const f of type?.fields ?? []) {
       if (parts.length >= 3) break;
+      if (f.isLocation && f.tracked) {
+        const w = c.derived.where.get(e.id);
+        const place = w?.place ? c.entityById.get(w.place)?.name : w?.text;
+        const via = w?.via.length ? ` (with ${c.entityById.get(w.via[0])?.name ?? '?'})` : '';
+        if (place || via) parts.push((place ?? 'unknown') + via);
+        continue;
+      }
       const v = f.tracked ? state[f.id] : e.values[f.id];
       const text = describeState(v ?? null, c.entityById);
       if (text !== '(none)') parts.push(f.kind === 'choice' || f.isLocation ? text : `${f.name}: ${text}`);
