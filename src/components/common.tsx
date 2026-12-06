@@ -1,0 +1,295 @@
+import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { clampDate, formatDate, weekdayOf } from '../lib/calendar';
+import { searchEntities } from '../lib/search';
+import type { Entity, FieldDef, FieldState, GameDate, TimelineEntry, Value } from '../lib/types';
+import { href } from '../router';
+import { useCampaign } from '../store';
+
+export function EntityLink({ id, entity }: { id?: string; entity?: Entity }) {
+  const c = useCampaign();
+  const e = entity ?? (id ? c.entityById.get(id) : undefined);
+  if (!e) return <span className="muted">(deleted entry)</span>;
+  const type = c.typeById.get(e.typeId);
+  return (
+    <a className="elink" href={href.entity(e.id)} title={type?.name}>
+      {e.name}
+    </a>
+  );
+}
+
+export function TypeTag({ typeId }: { typeId: string }) {
+  const c = useCampaign();
+  return <span className={`tag tag-${typeId}`}>{c.typeById.get(typeId)?.name ?? '?'}</span>;
+}
+
+export function ValueView({ value }: { value: Value | null | undefined }) {
+  if (!value) return <span className="muted">—</span>;
+  if (value.t === 'ref') return <EntityLink id={value.id} />;
+  return <span className="text-value">{value.v}</span>;
+}
+
+export function StateView({ state }: { state: FieldState | undefined }) {
+  if (!state || (Array.isArray(state) && state.length === 0)) return <span className="muted">—</span>;
+  const list = Array.isArray(state) ? state : [state];
+  return (
+    <span className="state-list">
+      {list.map((v, i) => (
+        <span key={i}>
+          {i > 0 && ', '}
+          <ValueView value={v} />
+        </span>
+      ))}
+    </span>
+  );
+}
+
+export function DateText({ date }: { date: GameDate }) {
+  const c = useCampaign();
+  const wd = weekdayOf(c.settings.calendar, date);
+  return (
+    <span className="date" title={wd ?? undefined}>
+      {formatDate(c.settings.calendar, date)}
+    </span>
+  );
+}
+
+export function EntryTitle({ entry }: { entry: TimelineEntry }) {
+  return (
+    <a className="tlink" href={href.entry(entry.id)}>
+      <span className={`kind kind-${entry.kind}`}>{entry.kind === 'session' ? 'Session' : 'Event'}</span>{' '}
+      {entryLabel(entry)}
+    </a>
+  );
+}
+
+/** Title for a timeline entry: its name, or the start of its summary for untitled events. */
+export function entryLabel(entry: TimelineEntry): string {
+  if (entry.sessionName.trim()) return entry.sessionName;
+  const first = entry.summary.trim().split(/\n/)[0];
+  return first.length > 60 ? first.slice(0, 57).trimEnd() + '…' : first || 'Untitled';
+}
+
+export function ConflictBadge({ count, title }: { count: number; title?: string }) {
+  if (!count) return null;
+  return (
+    <span className="conflict-badge" title={title ?? 'Conflicts with earlier timeline entries'}>
+      ⚠ {count}
+    </span>
+  );
+}
+
+export function DatePicker({ value, onChange }: { value: GameDate; onChange: (d: GameDate) => void }) {
+  const c = useCampaign();
+  const cal = c.settings.calendar;
+  const set = (d: GameDate) => onChange(clampDate(cal, d));
+  const month = cal.months[value.month];
+  const days = Math.max(1, month?.days ?? 1);
+  return (
+    <span className="date-picker">
+      <select
+        aria-label="Day"
+        value={value.day}
+        disabled={days <= 1}
+        onChange={(e) => set({ ...value, day: Number(e.target.value) })}
+      >
+        {Array.from({ length: days }, (_, i) => (
+          <option key={i} value={i + 1}>
+            {i + 1}
+          </option>
+        ))}
+      </select>
+      <select aria-label="Month" value={value.month} onChange={(e) => set({ ...value, month: Number(e.target.value) })}>
+        {cal.months.map((m, i) => (
+          <option key={i} value={i}>
+            {m.name}
+          </option>
+        ))}
+      </select>
+      <input
+        aria-label="Year"
+        type="number"
+        className="year"
+        value={value.year}
+        onChange={(e) => set({ ...value, year: Number(e.target.value) || 0 })}
+      />
+      <span className="muted">{cal.eraLabel}</span>
+    </span>
+  );
+}
+
+interface PickerOption {
+  key: string;
+  label: string;
+  sub?: string;
+  value: Value | Entity;
+}
+
+/**
+ * Search-as-you-type picker. Lists matching entries (optionally restricted to a type),
+ * choice options, and a "write in" option for free text.
+ */
+export function Picker({
+  placeholder,
+  typeId,
+  choices,
+  allowEntities = true,
+  allowWriteIn = false,
+  onPick,
+  autoFocus,
+  exclude,
+}: {
+  placeholder: string;
+  typeId?: string;
+  choices?: string[];
+  allowEntities?: boolean;
+  allowWriteIn?: boolean;
+  onPick: (v: Value) => void;
+  autoFocus?: boolean;
+  exclude?: Set<string>;
+}) {
+  const c = useCampaign();
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const options = useMemo<PickerOption[]>(() => {
+    const out: PickerOption[] = [];
+    const ql = q.trim().toLowerCase();
+    for (const ch of choices ?? []) {
+      if (!ql || ch.toLowerCase().includes(ql)) out.push({ key: 'c:' + ch, label: ch, value: { t: 'text', v: ch } });
+    }
+    if (allowEntities) {
+      const pool = c.entities.filter((e) => (!typeId || e.typeId === typeId) && !exclude?.has(e.id));
+      const hits = ql
+        ? searchEntities(pool, q, 12).map((h) => ({ e: h.entity, alias: h.viaAlias }))
+        : [...pool].sort((a, b) => a.name.localeCompare(b.name)).slice(0, 12).map((e) => ({ e, alias: undefined }));
+      for (const { e, alias } of hits) {
+        out.push({
+          key: 'e:' + e.id,
+          label: e.name,
+          sub: [c.typeById.get(e.typeId)?.name, alias && `aka ${alias}`].filter(Boolean).join(' · '),
+          value: e,
+        });
+      }
+    }
+    if (allowWriteIn && q.trim() && !out.some((o) => o.label.toLowerCase() === ql)) {
+      out.push({ key: 'w', label: `Use “${q.trim()}” as written`, sub: 'one-off text', value: { t: 'text', v: q.trim() } });
+    }
+    return out;
+  }, [q, choices, allowEntities, allowWriteIn, c.entities, c.typeById, typeId, exclude]);
+
+  const pick = (o: PickerOption) => {
+    const v: Value = 'typeId' in o.value ? { t: 'ref', id: o.value.id } : o.value;
+    onPick(v);
+    setQ('');
+    setOpen(false);
+  };
+
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setOpen(true);
+      setActive((a) => Math.min(a + 1, options.length - 1));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActive((a) => Math.max(a - 1, 0));
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (options[active]) pick(options[active]);
+    } else if (e.key === 'Escape') {
+      setOpen(false);
+    }
+  };
+
+  return (
+    <div className="picker">
+      <input
+        ref={inputRef}
+        value={q}
+        placeholder={placeholder}
+        autoFocus={autoFocus}
+        onChange={(e) => {
+          setQ(e.target.value);
+          setOpen(true);
+          setActive(0);
+        }}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setTimeout(() => setOpen(false), 150)}
+        onKeyDown={onKey}
+      />
+      {open && options.length > 0 && (
+        <ul className="picker-list">
+          {options.map((o, i) => (
+            <li
+              key={o.key}
+              className={i === active ? 'active' : ''}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                pick(o);
+              }}
+              onMouseEnter={() => setActive(i)}
+            >
+              <span>{o.label}</span>
+              {o.sub && <span className="muted small"> {o.sub}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Editor for a field's value on the wiki page (static values and starting values of tracked fields). */
+export function FieldValueEditor({
+  field,
+  value,
+  onChange,
+  selfId,
+}: {
+  field: FieldDef;
+  value: FieldState;
+  onChange: (v: FieldState) => void;
+  selfId?: string;
+}) {
+  const list = !value ? [] : Array.isArray(value) ? value : [value];
+  if (field.kind === 'text' && !field.multi) {
+    const v = list[0];
+    return (
+      <input
+        value={v && v.t === 'text' ? v.v : ''}
+        onChange={(e) => onChange(e.target.value ? { t: 'text', v: e.target.value } : null)}
+      />
+    );
+  }
+  const remove = (i: number) => {
+    const next = list.filter((_, j) => j !== i);
+    onChange(field.multi ? next : null);
+  };
+  const add = (v: Value) => onChange(field.multi ? [...list, v] : v);
+  const exclude = new Set(list.filter((v) => v.t === 'ref').map((v) => (v as { id: string }).id));
+  if (selfId) exclude.add(selfId);
+  return (
+    <div className="value-editor">
+      {list.map((v, i) => (
+        <span className="chip" key={i}>
+          <ValueView value={v} />
+          <button type="button" className="chip-x" onClick={() => remove(i)} aria-label="Remove">
+            ×
+          </button>
+        </span>
+      ))}
+      {(field.multi || list.length === 0) && (
+        <Picker
+          placeholder={field.kind === 'ref' ? 'Search entries…' : 'Choose or type…'}
+          typeId={field.kind === 'ref' ? field.refTypeId : undefined}
+          allowEntities={field.kind === 'ref'}
+          choices={field.kind === 'choice' ? field.options : undefined}
+          allowWriteIn
+          exclude={exclude}
+          onPick={add}
+        />
+      )}
+    </div>
+  );
+}
