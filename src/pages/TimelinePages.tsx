@@ -1,10 +1,12 @@
 import { useState } from 'react';
-import { ConflictBadge, DateText, EntityLink, EntryTitle, TypeTag, entryLabel } from '../components/common';
+import { BeatThreadChips, ConflictBadge, DateText, EntityLink, EntryTitle, KnownMark, TypeTag, entryLabel } from '../components/common';
 import { db } from '../lib/db';
 import { sortTimeline } from '../lib/derive';
+import { blocksOf } from '../lib/types';
 import { href } from '../router';
 import { useCampaign } from '../store';
 import { ChangeText, DraftBanner } from './EntityPage';
+import { ThreadEventText } from './ThreadPages';
 
 export function TimelinePage() {
   const c = useCampaign();
@@ -106,7 +108,40 @@ export function TimelineEntryPage({ id }: { id: string }) {
       <p className="muted">
         <DateText date={entry.date} />
       </p>
-      <div className="prose">{entry.summary}</div>
+      <div className="entry-blocks">
+        {blocksOf(entry).map((b) => (
+          <div key={b.id} className={'entry-block' + (b.threadIds.length ? ' is-beat' : '')}>
+            <div className="prose">{b.text}</div>
+            {b.threadIds.length > 0 && (
+              <div className="beat-meta">
+                <KnownMark known={b.known} />
+                <BeatThreadChips threadIds={b.threadIds} beatId={b.id} />
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {(entry.threadChanges ?? []).length > 0 && (
+        <section>
+          <h2>Thread changes</h2>
+          <ul className="changes">
+            {(entry.threadChanges ?? []).map((ch) => {
+              const conflict = c.derived.conflicts.get(ch.id) ?? null;
+              return (
+                <li key={ch.id} className={conflict ? 'has-conflict' : ''}>
+                  <ThreadEventText ev={{ entry, change: ch, conflict }} showThread />
+                  {conflict && (
+                    <div className="conflict-msg">
+                      ⚠ {conflict} <a href={href.editEntry(entry.id)}>Fix in editor</a>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       {entry.changes.length > 0 && (
         <section>
@@ -249,8 +284,12 @@ export function DraftsPage() {
               const label =
                 d.kind === 'entity'
                   ? d.data.name.trim() || `Untitled ${c.typeById.get(d.data.typeId)?.name ?? 'entry'}`
-                  : d.data.sessionName.trim() || d.data.summary.trim().slice(0, 50) || 'Untitled timeline entry';
-              const open = d.kind === 'entity' ? href.editEntity(d.id) : href.editEntry(d.id);
+                  : d.kind === 'thread'
+                    ? d.data.title.trim() || 'Untitled thread'
+                    : d.data.sessionName.trim() || d.data.summary.trim().slice(0, 50) || 'Untitled timeline entry';
+              const open = d.kind === 'entity' ? href.editEntity(d.id) : d.kind === 'thread' ? href.editThread(d.id) : href.editEntry(d.id);
+              const what =
+                d.kind === 'entity' ? (c.typeById.get(d.data.typeId)?.name ?? 'entry').toLowerCase() : d.kind === 'thread' ? 'thread' : d.data.kind;
               return (
                 <tr key={d.id}>
                   <td>
@@ -258,7 +297,7 @@ export function DraftsPage() {
                   </td>
                   <td>
                     {d.isNew ? 'New ' : 'Edits to '}
-                    {d.kind === 'entity' ? (c.typeById.get(d.data.typeId)?.name ?? 'entry').toLowerCase() : d.data.kind}
+                    {what}
                   </td>
                   <td className="muted small">{new Date(d.updatedAt).toLocaleString()}</td>
                   <td className="nowrap">

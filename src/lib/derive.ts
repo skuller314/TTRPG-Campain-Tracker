@@ -2,6 +2,7 @@
 // history, whereabouts and conflicts. State is never stored; it is always derived.
 import { compareDates, toOrdinal } from './calendar';
 import type {
+  Block,
   CalendarConfig,
   Change,
   Entity,
@@ -9,10 +10,35 @@ import type {
   FieldDef,
   FieldState,
   GameDate,
+  Thread,
+  ThreadChange,
   TimelineEntry,
   Value,
 } from './types';
-import { sameValue } from './types';
+import { blocksOf, sameValue } from './types';
+
+export interface ThreadEvent {
+  entry: TimelineEntry;
+  change: ThreadChange;
+  conflict: string | null;
+}
+
+export interface Beat {
+  entry: TimelineEntry;
+  block: Block;
+}
+
+export interface ThreadState {
+  thread: Thread;
+  status: string;
+  /** current sides: entityId -> motivation (insertion order kept) */
+  sides: Map<string, string>;
+  /** every status/side change, in order */
+  events: ThreadEvent[];
+  beats: Beat[];
+  /** latest entry with a beat or change for this thread */
+  lastTouched?: TimelineEntry;
+}
 
 export interface HistoryItem {
   entry: TimelineEntry;
@@ -60,18 +86,23 @@ export interface Derived {
   whereHistory: Map<string, WhereaboutsItem[]>;
   /** carrierId -> ids of entries whose location field points directly at it */
   withThem: Map<string, string[]>;
+  /** threadId -> state of the thread as of the (included) timeline */
+  threads: Map<string, ThreadState>;
 }
 
 export interface StopAt {
   entryId: string;
   /** apply this entry's changes with index < changeIndex, then stop */
   changeIndex: number;
+  /** if set: apply all of this entry's entity changes and thread changes with index < this, then stop */
+  threadChangeIndex?: number;
 }
 
 export interface DeriveOptions {
   stop?: StopAt;
   /** only apply entries dated on or before this day */
   cutoff?: GameDate | null;
+  threads?: Thread[];
 }
 
 export function sortTimeline(cal: CalendarConfig, entries: TimelineEntry[]): TimelineEntry[] {
@@ -210,6 +241,16 @@ export function derive(
   opts: DeriveOptions = {},
 ): Derived {
   const { stop, cutoff } = opts;
+  const threadStates = new Map<string, ThreadState>();
+  for (const t of opts.threads ?? []) {
+    threadStates.set(t.id, {
+      thread: t,
+      status: t.status,
+      sides: new Map(t.sides.map((sd) => [sd.entityId, sd.motivation])),
+      events: [],
+      beats: [],
+    });
+  }
   const typeById = new Map(types.map((t) => [t.id, t]));
   const fields = fieldIndex(types);
   const entityById = new Map(entities.map((e) => [e.id, e]));
@@ -233,7 +274,7 @@ export function derive(
   const sorted = sortTimeline(cal, timeline).filter((t) => toOrdinal(cal, t.date) <= limit);
   const included = new Set(sorted.map((t) => t.id));
 
-  const flag = (entry: TimelineEntry, change: Change, msg: string) => {
+  const flag = (entry: TimelineEntry, change: { id: string }, msg: string) => {
     conflicts.set(change.id, msg);
     conflictCount.set(entry.id, (conflictCount.get(entry.id) ?? 0) + 1);
   };
@@ -241,8 +282,9 @@ export function derive(
   outer: for (const entry of sorted) {
     let movedSomething = false;
     const directlyMoved = new Set<string>();
+    const stoppingHere = stop && stop.entryId === entry.id;
     for (let i = 0; i < entry.changes.length; i++) {
-      if (stop && stop.entryId === entry.id && i >= stop.changeIndex) break outer;
+      if (stoppingHere && stop.threadChangeIndex === undefined && i >= stop.changeIndex) break outer;
       const change = entry.changes[i];
       const entity = entityById.get(change.entityId);
       let conflict: string | null;
@@ -280,7 +322,29 @@ export function derive(
         }
       }
     }
-    if (stop && stop.entryId === entry.id) break;
+    // Thread beats and changes.
+    for (const block of blocksOf(entry)) {
+      for (const tid of block.threadIds) {
+        const ts = threadStates.get(tid);
+        if (ts) {
+          ts.beats.push({ entry, block });
+          ts.lastTouched = entry;
+        }
+      }
+    }
+    const tchanges = entry.threadChanges ?? [];
+    for (let i = 0; i < tchanges.length; i++) {
+      if (stoppingHere && (stop.threadChangeIndex === undefined || i >= stop.threadChangeIndex)) break outer;
+      const change = tchanges[i];
+      const ts = threadStates.get(change.threadId);
+      const conflict = ts ? applyThreadChange(ts, change, describe) : 'The thread this change refers to was deleted.';
+      if (conflict) flag(entry, change, conflict);
+      if (ts) {
+        ts.events.push({ entry, change, conflict });
+        ts.lastTouched = entry;
+      }
+    }
+    if (stoppingHere) break;
   }
 
   const withThem = new Map<string, string[]>();
@@ -293,7 +357,47 @@ export function derive(
     withThem.get(v.id)!.push(e.id);
   }
 
-  return { sorted, included, current, history, conflicts, conflictCount, where, whereStart, whereHistory, withThem };
+  return { sorted, included, current, history, conflicts, conflictCount, where, whereStart, whereHistory, withThem, threads: threadStates };
+}
+
+function sameText(a: string | null | undefined, b: string | null | undefined): boolean {
+  return (a ?? '').trim() === (b ?? '').trim();
+}
+
+/** Applies a thread change, returning a conflict message (or null). */
+export function applyThreadChange(
+  ts: ThreadState,
+  change: ThreadChange,
+  describe: (v: Value | null) => string,
+): string | null {
+  const who = (id: string) => describe({ t: 'ref', id });
+  switch (change.op) {
+    case 'status': {
+      const conflict = sameText(change.from, ts.status)
+        ? null
+        : `Recorded as changing from ${change.from || '(none)'}, but the thread is ${ts.status || '(none)'} at this point.`;
+      ts.status = change.to;
+      return conflict;
+    }
+    case 'motivation': {
+      if (!ts.sides.has(change.entityId)) {
+        // Flag it, but don't silently make them a side: that takes an explicit "add a side".
+        return `${who(change.entityId)} is not a side of this thread at this point.`;
+      }
+      const cur = ts.sides.get(change.entityId)!;
+      ts.sides.set(change.entityId, change.to);
+      return sameText(change.from, cur) ? null : `Recorded as changing from “${change.from ?? ''}”, but the motivation is “${cur}” at this point.`;
+    }
+    case 'addSide': {
+      const already = ts.sides.has(change.entityId);
+      ts.sides.set(change.entityId, change.to);
+      return already ? `${who(change.entityId)} is already a side of this thread at this point.` : null;
+    }
+    case 'removeSide': {
+      const had = ts.sides.delete(change.entityId);
+      return had ? null : `${who(change.entityId)} is not a side of this thread at this point.`;
+    }
+  }
 }
 
 /** The value a field has just before change `changeIndex` of `draft` (draft replaces any saved copy). */
@@ -310,6 +414,25 @@ export function valueBefore(
   const others = timeline.filter((t) => t.id !== draft.id);
   const d = derive(cal, types, entities, [...others, draft], { stop: { entryId: draft.id, changeIndex } });
   return d.current.get(entityId)?.[fieldId] ?? null;
+}
+
+/** A thread's state just before thread change `threadChangeIndex` of `draft`. */
+export function threadBefore(
+  cal: CalendarConfig,
+  types: EntityType[],
+  entities: Entity[],
+  timeline: TimelineEntry[],
+  threads: Thread[],
+  draft: TimelineEntry,
+  threadChangeIndex: number,
+  threadId: string,
+): ThreadState | undefined {
+  const others = timeline.filter((t) => t.id !== draft.id);
+  const d = derive(cal, types, entities, [...others, draft], {
+    threads,
+    stop: { entryId: draft.id, changeIndex: Infinity, threadChangeIndex },
+  });
+  return d.threads.get(threadId);
 }
 
 export interface Connection {

@@ -7,6 +7,7 @@ import { EntityEditor } from './pages/EntityEditor';
 import { EntityPage } from './pages/EntityPage';
 import { SetupPage } from './pages/SetupPage';
 import { TimelineEditor } from './pages/TimelineEditor';
+import { ThreadEditor, ThreadPage, ThreadsPage } from './pages/ThreadPages';
 import { DraftsPage, HomePage, TimelineEntryPage, TimelinePage } from './pages/TimelinePages';
 import { TypeListPage } from './pages/TypeListPage';
 import { href, useRoute, type Route } from './router';
@@ -14,9 +15,13 @@ import { useCampaign } from './store';
 
 function Page({ route, readOnly }: { route: Route; readOnly: boolean }) {
   const [a, b, c] = route.parts;
-  const editing = a === 'new' || c === 'edit' || (a === 'timeline' && b === 'new');
+  const editing = a === 'new' || c === 'edit' || (a === 'timeline' && b === 'new') || (a === 'threads' && b === 'new');
   if (editing && readOnly) return <ReadOnlyNotice />;
   if (a === 'drafts') return <DraftsPage />;
+  if (a === 'threads' && b === 'new') return <ThreadEditor key={`new-thread-${route.nonce}`} />;
+  if (a === 'threads') return <ThreadsPage />;
+  if (a === 'thread' && b && c === 'edit') return <ThreadEditor key={'edit' + b} id={b} />;
+  if (a === 'thread' && b) return <ThreadPage key={b} id={b} beatId={route.query.get('beat') ?? undefined} />;
   if (a === 'type' && b) return <TypeListPage key={b} typeId={b} />;
   if (a === 'new' && b) return <EntityEditor key={`new-${b}-${route.nonce}`} typeId={b} parentId={route.query.get('parent') ?? undefined} />;
   if (a === 'entity' && b && c === 'edit') return <EntityEditor key={'edit' + b} id={b} />;
@@ -98,6 +103,7 @@ export function App() {
   }, []);
 
   const totalConflicts = [...c.derived.conflictCount.values()].reduce((x, y) => x + y, 0);
+  const openThreads = [...c.derived.threads.values()].filter((t) => !['Resolved', 'Abandoned'].includes(t.status)).length;
   const [a, b] = route.parts;
   const counts = new Map<string, number>();
   for (const e of c.entities) counts.set(e.typeId, (counts.get(e.typeId) ?? 0) + 1);
@@ -118,6 +124,9 @@ export function App() {
           </a>
         ))}
         <div className="nav-section">Story</div>
+        <a href={href.threads()} className={a === 'threads' || a === 'thread' ? 'active' : ''}>
+          Threads <span className="count">{openThreads}</span>
+        </a>
         <a href={href.timeline()} className={a === 'timeline' ? 'active' : ''}>
           Timeline <ConflictBadge count={totalConflicts} />
         </a>

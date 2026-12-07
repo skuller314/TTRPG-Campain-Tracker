@@ -6,12 +6,14 @@ import {
   EntryTitle,
   StateView,
   TypeTag,
+  StatusBadge,
+  ThreadLink,
   ValueView,
   WhereView,
   entryLabel,
 } from '../components/common';
 import { db } from '../lib/db';
-import { ancestors, locationField, presentAt, type HistoryItem, type WhereaboutsItem } from '../lib/derive';
+import { ancestors, locationField, presentAt, type HistoryItem, type ThreadState, type WhereaboutsItem } from '../lib/derive';
 import type { Entity, TimelineEntry } from '../lib/types';
 import { href } from '../router';
 import { useCampaign } from '../store';
@@ -64,14 +66,16 @@ function WithTree({ carrierId, depth = 0, seen = new Set<string>() }: { carrierI
   );
 }
 
-function DraftBanner({ id, kind }: { id: string; kind: 'entity' | 'timeline' }) {
+function DraftBanner({ id, kind }: { id: string; kind: 'entity' | 'timeline' | 'thread' }) {
   const c = useCampaign();
   if (!c.draftById.has(id)) return null;
+  const label = { entity: 'entry', timeline: 'timeline entry', thread: 'thread' }[kind];
+  const resume = { entity: href.editEntity, timeline: href.editEntry, thread: href.editThread }[kind](id);
   return (
     <div className="card notice row">
-      <span>You have unsaved draft edits to this {kind === 'entity' ? 'entry' : 'timeline entry'}.</span>
+      <span>You have unsaved draft edits to this {label}.</span>
       {!c.readOnly && (
-        <a className="btn small" href={kind === 'entity' ? href.editEntity(id) : href.editEntry(id)}>
+        <a className="btn small" href={resume}>
           Resume draft
         </a>
       )}
@@ -132,6 +136,12 @@ export function EntityPage({ id }: { id: string }) {
     connGroups.get(key)!.push(x.entity);
   }
   const hasCompany = (c.derived.withThem.get(entity.id) ?? []).length > 0;
+  // Threads: where this entry is a side (with its current motivation), or is named in a beat.
+  const entityThreads = { sides: [] as { ts: ThreadState; motivation: string }[], mentioned: [] as ThreadState[] };
+  for (const ts of c.derived.threads.values()) {
+    if (ts.sides.has(entity.id)) entityThreads.sides.push({ ts, motivation: ts.sides.get(entity.id)! });
+    else if (ts.beats.some((b) => b.block.refs?.includes(entity.id))) entityThreads.mentioned.push(ts);
+  }
 
   return (
     <div className="page entity-page">
@@ -299,6 +309,25 @@ export function EntityPage({ id }: { id: string }) {
                   );
                 })}
               </dl>
+            </section>
+          )}
+          {(entityThreads.sides.length > 0 || entityThreads.mentioned.length > 0) && (
+            <section className="card">
+              <h3>Threads</h3>
+              <ul className="plain">
+                {entityThreads.sides.map(({ ts, motivation }) => (
+                  <li key={ts.thread.id}>
+                    <ThreadLink id={ts.thread.id} /> <StatusBadge status={ts.status} />
+                    <div className="motivation small">{motivation || <span className="muted">side (no motivation written)</span>}</div>
+                  </li>
+                ))}
+                {entityThreads.mentioned.map((ts) => (
+                  <li key={ts.thread.id}>
+                    <ThreadLink id={ts.thread.id} /> <StatusBadge status={ts.status} />{' '}
+                    <span className="muted small">appears in its beats</span>
+                  </li>
+                ))}
+              </ul>
             </section>
           )}
           {hasCompany && (

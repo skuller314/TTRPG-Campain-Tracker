@@ -2,7 +2,7 @@
 // when the editor closes (e.g. clicking a link), and when the tab is hidden or closed.
 import { useCallback, useEffect, useRef } from 'react';
 import { db } from './lib/db';
-import type { Draft, Entity, TimelineEntry } from './lib/types';
+import type { Draft, Entity, Thread, TimelineEntry } from './lib/types';
 
 /** JSON with sorted keys, so key order never makes two equal objects look different. */
 function stable(v: unknown): string {
@@ -17,9 +17,9 @@ export function sameContent<T extends { updatedAt: number }>(a: T, b: T): boolea
   return stable({ ...a, updatedAt: 0 }) === stable({ ...b, updatedAt: 0 });
 }
 
-type Kind<T> = T extends Entity ? 'entity' : 'timeline';
+type Kind<T> = T extends Entity ? 'entity' : T extends Thread ? 'thread' : 'timeline';
 
-export function useAutosaveDraft<T extends Entity | TimelineEntry>(
+export function useAutosaveDraft<T extends Entity | TimelineEntry | Thread>(
   kind: Kind<T>,
   data: T,
   committed: T | undefined,

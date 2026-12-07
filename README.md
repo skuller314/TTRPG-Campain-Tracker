@@ -43,6 +43,18 @@ npm test
 - **Timeline entries** are sessions or GM events with an in-world date, a summary and a
   list of changes: `+ Add change → pick entry → pick field → (from) changed to (value)`.
   Multi-value fields (Factions) use *joins / leaves*. Written one-off values are allowed.
+- **Threads** (sidebar → Threads) are the story layer: situations like "The Widower's Vengeance".
+  - **Beats**: a timeline summary is written once as paragraphs (Enter twice for a new one).
+    Tag any paragraph with one or more threads using **+ thread** beside it; that makes it a
+    beat. A paragraph can belong to several threads, and its chips link to each of them.
+  - Each beat is **✔ Known** or **faded ✔ Unknown** to the players (sessions default to known,
+    events to unknown). It's one shared label, so it's the same in every thread.
+  - A thread page reads its beats start to finish in story order, with a **What the players
+    know** toggle, the thread's **sides** (who has a stake and what they want), and who's
+    involved.
+  - **+ Thread change** in a timeline entry changes a thread's status, adds or removes a side,
+    or rewrites a side's motivation as the story turns. Wiki pages list the threads an entry
+    is a side of, with its current motivation.
 - **Conflicts**: if a change no longer matches what earlier entries say (e.g. you backdate a
   move), it gets a quiet ⚠ badge. *Re-sync* in the editor fixes it.
 - **Viewing the past**: use *Viewing: now ▾* at the top to pick a date. Every page then shows

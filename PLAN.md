@@ -60,6 +60,17 @@ Players never see it, so there is no secret/GM-only layer.
 - **As-of view**: global date picker; derivation is cut off at the end of that day; read-only.
 - Pronouns on characters. Chip removal only via its ×. Data migration v1 → v2.
 
+## v1.2 Threads (story layer)
+- Timeline summaries are stored as paragraph **blocks** with stable ids (older entries split on
+  blank lines when read). A block tagged with threads is a **beat**; `known` is a single label on
+  the block, defaulting to known for sessions and unknown for events. No dated discovery.
+- **Threads** (own table): title, premise, starting status, starting sides (entry + motivation).
+- **Thread changes** in timeline entries: status, add/remove side, side motivation — replayed with
+  conflicts like other changes, so the as-of view shows motivations at that time.
+- Thread page: beats in in-world order grouped by entry, players' view (known beats only),
+  sides with motivation history, involved entries from per-block references, staleness.
+- Wiki pages: Threads box (side + current motivation, or named in beats). Search finds threads.
+
 ## 5.5e defaults (editable)
 - Character: Species, Class, Pronouns, Role (static); Life, Location (place or group), Factions (multi), Attitude (tracked).
 - Location: parent (hierarchy); Controlled by (tracked).

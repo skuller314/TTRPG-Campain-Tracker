@@ -1,16 +1,228 @@
 import { useCallback, useMemo, useState } from 'react';
-import { DatePicker, EntityLink, Picker, StateView, TypeTag, ValueView } from '../components/common';
+import { BlockEditor } from '../components/BlockEditor';
+import { DatePicker, EntityLink, Picker, StateView, StatusBadge, TypeTag, ValueView } from '../components/common';
 import { compareDates } from '../lib/calendar';
 import { db } from '../lib/db';
-import { derive, resolveWhere, sortTimeline, valueBefore, type Whereabouts } from '../lib/derive';
+import { derive, resolveWhere, sortTimeline, threadBefore, valueBefore, type Whereabouts } from '../lib/derive';
 import { detectReferences } from '../lib/references';
-import { newId, type Change, type FieldState, type TimelineEntry, type Value } from '../lib/types';
+import {
+  blocksOf,
+  joinBlocks,
+  newId,
+  THREAD_STATUSES,
+  type Block,
+  type Change,
+  type FieldState,
+  type ThreadChange,
+  type TimelineEntry,
+  type Value,
+} from '../lib/types';
 import { href, navigate } from '../router';
 import { useCampaign } from '../store';
 import { useAutosaveDraft } from '../useDraft';
 
 function isBlankEntry(t: TimelineEntry): boolean {
-  return !t.summary.trim() && t.changes.length === 0;
+  return !t.summary.trim() && t.changes.length === 0 && !(t.threadChanges ?? []).length;
+}
+
+/** Older entries get blocks and thread changes filled in, so opening them doesn't look like an edit. */
+function normalize(t: TimelineEntry): TimelineEntry {
+  return { ...t, blocks: blocksOf(t), threadChanges: t.threadChanges ?? [] };
+}
+
+function threadChangeComplete(ch: ThreadChange): boolean {
+  if (!ch.threadId) return false;
+  switch (ch.op) {
+    case 'status':
+      return !!ch.to;
+    case 'motivation':
+      return !!ch.entityId && !!ch.to.trim();
+    case 'addSide':
+    case 'removeSide':
+      return !!ch.entityId;
+  }
+}
+
+function ThreadChangeRow({
+  draft,
+  index,
+  conflict,
+  onUpdate,
+  onRemove,
+}: {
+  draft: TimelineEntry;
+  index: number;
+  conflict?: string;
+  onUpdate: (ch: ThreadChange) => void;
+  onRemove: () => void;
+}) {
+  const c = useCampaign();
+  const change = (draft.threadChanges ?? [])[index];
+  const before = useMemo(
+    () =>
+      change.threadId
+        ? threadBefore(c.settings.calendar, c.types, c.entities, c.timeline, c.threads, draft, index, change.threadId)
+        : undefined,
+    [c, draft, index, change.threadId],
+  );
+  const sides = before ? [...before.sides.entries()] : [];
+  const threads = [...c.threads].sort((a, b) => a.title.localeCompare(b.title));
+
+  const setOp = (op: ThreadChange['op']) => {
+    const base = { id: change.id, threadId: change.threadId };
+    if (op === 'status') onUpdate({ ...base, op, from: before?.status ?? null, to: '' });
+    else if (op === 'motivation') onUpdate({ ...base, op, entityId: '', from: null, to: '' });
+    else if (op === 'addSide') onUpdate({ ...base, op, entityId: '', to: '' });
+    else onUpdate({ ...base, op, entityId: '' });
+  };
+
+  return (
+    <div className={'change-row' + (conflict ? ' has-conflict' : '')}>
+      <div className="change-parts">
+        <select
+          aria-label="Thread"
+          value={change.threadId}
+          onChange={(e) => {
+            const threadId = e.target.value;
+            const b = threadId
+              ? threadBefore(c.settings.calendar, c.types, c.entities, c.timeline, c.threads, draft, index, threadId)
+              : undefined;
+            onUpdate({ id: change.id, threadId, op: 'status', from: b?.status ?? null, to: '' });
+          }}
+        >
+          <option value="">Choose thread…</option>
+          {threads.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.title || 'Untitled thread'}
+            </option>
+          ))}
+        </select>
+        {change.threadId && (
+          <>
+            <span className="sep">–</span>
+            <select aria-label="Thread change" value={change.op} onChange={(e) => setOp(e.target.value as ThreadChange['op'])}>
+              <option value="status">Status</option>
+              <option value="motivation">Side’s motivation</option>
+              <option value="addSide">Add a side</option>
+              <option value="removeSide">Remove a side</option>
+            </select>
+          </>
+        )}
+
+        {change.threadId && change.op === 'status' && (
+          <>
+            <span className="sep">–</span>
+            <span className="from">{change.from ? <StatusBadge status={change.from} /> : <span className="muted">—</span>}</span>
+            <span className="muted">changed to</span>
+            <select aria-label="New status" value={change.to} onChange={(e) => onUpdate({ ...change, to: e.target.value })}>
+              <option value="">Choose…</option>
+              {THREAD_STATUSES.map((st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
+
+        {change.threadId && change.op === 'motivation' && (
+          <>
+            <span className="sep">–</span>
+            <select
+              aria-label="Side"
+              value={change.entityId}
+              onChange={(e) => {
+                const cur = before?.sides.get(e.target.value) ?? null;
+                onUpdate({ ...change, entityId: e.target.value, from: cur, to: cur ?? '' });
+              }}
+            >
+              <option value="">Choose side…</option>
+              {sides.map(([eid]) => (
+                <option key={eid} value={eid}>
+                  {c.entityById.get(eid)?.name ?? '(deleted entry)'}
+                </option>
+              ))}
+            </select>
+            {sides.length === 0 && <span className="muted small">This thread has no sides at this point.</span>}
+            {change.entityId && (
+              <div className="motivation-change">
+                <div className="muted small">
+                  From: <span className="text-value">{change.from || '(none)'}</span>
+                </div>
+                <textarea
+                  rows={2}
+                  aria-label="New motivation"
+                  value={change.to}
+                  onChange={(e) => onUpdate({ ...change, to: e.target.value })}
+                  placeholder="What they want now…"
+                />
+              </div>
+            )}
+          </>
+        )}
+
+        {change.threadId && change.op === 'addSide' && (
+          <>
+            <span className="sep">–</span>
+            {change.entityId ? (
+              <span className="chip">
+                <EntityLink id={change.entityId} />
+                <button className="chip-x" aria-label="Clear" onClick={() => onUpdate({ ...change, entityId: '' })}>
+                  ×
+                </button>
+              </span>
+            ) : (
+              <Picker
+                placeholder="Character, faction…"
+                autoFocus
+                exclude={new Set(sides.map(([eid]) => eid))}
+                onPick={(v) => v.t === 'ref' && onUpdate({ ...change, entityId: v.id })}
+              />
+            )}
+            <input
+              className="grow"
+              aria-label="Motivation"
+              placeholder="What they want in this thread…"
+              value={change.to}
+              onChange={(e) => onUpdate({ ...change, to: e.target.value })}
+            />
+          </>
+        )}
+
+        {change.threadId && change.op === 'removeSide' && (
+          <>
+            <span className="sep">–</span>
+            <select aria-label="Side" value={change.entityId} onChange={(e) => onUpdate({ ...change, entityId: e.target.value })}>
+              <option value="">Choose side…</option>
+              {sides.map(([eid]) => (
+                <option key={eid} value={eid}>
+                  {c.entityById.get(eid)?.name ?? '(deleted entry)'}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
+      </div>
+      <button className="btn small ghost" onClick={onRemove} aria-label="Remove change">
+        ✕
+      </button>
+      {conflict && (
+        <div className="conflict-msg">
+          ⚠ {conflict}
+          {before && change.op === 'status' && (
+            <button className="btn small" onClick={() => onUpdate({ ...change, from: before.status })}>
+              Re-sync “from”
+            </button>
+          )}
+          {before && change.op === 'motivation' && before.sides.has(change.entityId) && (
+            <button className="btn small" onClick={() => onUpdate({ ...change, from: before.sides.get(change.entityId) ?? null })}>
+              Re-sync “from”
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function single(s: FieldState): Value | null {
@@ -196,8 +408,8 @@ export function TimelineEditor({ id }: { id?: string }) {
   const existing = id ? c.timelineById.get(id) : undefined;
   const saved = id ? c.draftById.get(id) : undefined;
   const [draft, setDraft] = useState<TimelineEntry>(() => {
-    if (saved?.kind === 'timeline') return structuredClone(saved.data);
-    if (existing) return structuredClone(existing);
+    if (saved?.kind === 'timeline') return normalize(structuredClone(saved.data));
+    if (existing) return normalize(structuredClone(existing));
     const sorted = sortTimeline(cal, c.timeline);
     const last = sorted[sorted.length - 1];
     const date = last ? { ...last.date } : { year: 1492, month: 0, day: 1 };
@@ -209,7 +421,9 @@ export function TimelineEditor({ id }: { id?: string }) {
       date,
       order: nextOrder(c.timeline, date, cal),
       summary: '',
+      blocks: [{ id: newId(), text: '', threadIds: [], known: true }],
       changes: [],
+      threadChanges: [],
       refs: [],
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -219,11 +433,12 @@ export function TimelineEditor({ id }: { id?: string }) {
   const onFirstSave = useCallback(() => {
     if (!existing) history.replaceState(null, '', `#/timeline/${draft.id}/edit`);
   }, [existing, draft.id]);
-  const { finish } = useAutosaveDraft('timeline', draft, existing, isBlankEntry, onFirstSave);
+  const committed = useMemo(() => (existing ? normalize(existing) : undefined), [existing]);
+  const { finish } = useAutosaveDraft('timeline', draft, committed, isBlankEntry, onFirstSave);
 
   const liveConflicts = useMemo(() => {
     const others = c.timeline.filter((t) => t.id !== draft.id);
-    return derive(cal, c.types, c.entities, [...others, draft]).conflicts;
+    return derive(cal, c.types, c.entities, [...others, draft], { threads: c.threads }).conflicts;
   }, [c, cal, draft]);
 
   if (id && !existing && !saved) return <div className="page"><p>That timeline entry or draft doesn’t exist.</p></div>;
@@ -236,18 +451,46 @@ export function TimelineEditor({ id }: { id?: string }) {
       ...d,
       changes: [...d.changes, { id: newId(), entityId: '', fieldId: '', op: 'set', from: null, to: null }],
     }));
+  const tchanges = draft.threadChanges ?? [];
+  const updateThreadChange = (i: number, ch: ThreadChange) =>
+    setDraft((d) => ({ ...d, threadChanges: (d.threadChanges ?? []).map((x, j) => (j === i ? ch : x)) }));
+  const removeThreadChange = (i: number) =>
+    setDraft((d) => ({ ...d, threadChanges: (d.threadChanges ?? []).filter((_, j) => j !== i) }));
+  const addThreadChange = () =>
+    setDraft((d) => ({
+      ...d,
+      threadChanges: [...(d.threadChanges ?? []), { id: newId(), threadId: '', op: 'status', from: null, to: '' }],
+    }));
+  const setBlocks = (blocks: Block[]) => setDraft((d) => ({ ...d, blocks, summary: joinBlocks(blocks) }));
 
   const commit = async () => {
     if (!draft.summary.trim()) return setError('A summary is required.');
     const complete = draft.changes.filter((ch) => ch.entityId && ch.fieldId && ch.to);
-    const dropped = draft.changes.length - complete.length;
+    const completeThread = tchanges.filter(threadChangeComplete);
+    const dropped = draft.changes.length - complete.length + tchanges.length - completeThread.length;
     if (dropped && !confirm(`${dropped} unfinished change${dropped === 1 ? '' : 's'} will be discarded. Commit anyway?`)) return;
-    // References recomputed only when the summary text itself was edited.
+    // References recomputed only for text that was edited (never retroactively).
     const summaryChanged = !existing || existing.summary !== draft.summary;
     const refs = summaryChanged ? detectReferences(draft.summary, c.entities) : draft.refs;
+    const oldBlocks = new Map(existing ? blocksOf(existing).map((b) => [b.id, b]) : []);
+    const blocks = (draft.blocks ?? [])
+      .filter((b) => b.text.trim())
+      .map((b) => {
+        const old = oldBlocks.get(b.id);
+        const keep = old && old.text === b.text && old.refs;
+        return { ...b, text: b.text.trim(), refs: keep ? old.refs : detectReferences(b.text, c.entities) };
+      });
     finish();
     await db.transaction('rw', db.timeline, db.drafts, async () => {
-      await db.timeline.put({ ...draft, changes: complete, refs, updatedAt: Date.now() });
+      await db.timeline.put({
+        ...draft,
+        blocks,
+        summary: joinBlocks(blocks),
+        changes: complete,
+        threadChanges: completeThread,
+        refs,
+        updatedAt: Date.now(),
+      });
       await db.drafts.delete(draft.id);
     });
     navigate(`/timeline/${draft.id}`);
@@ -320,15 +563,12 @@ export function TimelineEditor({ id }: { id?: string }) {
         </label>
       </div>
 
-      <label className="block">
-        Summary *
-        <textarea
-          rows={12}
-          value={draft.summary}
-          onChange={(e) => setDraft({ ...draft, summary: e.target.value })}
-          placeholder="What happened. Names of entries typed here are linked when you commit."
-        />
-      </label>
+      <div className="field block">
+        <span className="field-label">
+          Summary * <span className="muted small">— names of entries are linked when you commit; tag paragraphs to make them beats of a thread</span>
+        </span>
+        <BlockEditor blocks={draft.blocks ?? []} onChange={setBlocks} entryKind={draft.kind} />
+      </div>
 
       <fieldset>
         <legend>Changes</legend>
@@ -343,9 +583,24 @@ export function TimelineEditor({ id }: { id?: string }) {
             onRemove={() => removeChange(i)}
           />
         ))}
-        <button className="btn" onClick={addChange}>
-          + Add change
-        </button>
+        {tchanges.map((ch, i) => (
+          <ThreadChangeRow
+            key={ch.id}
+            draft={draft}
+            index={i}
+            conflict={liveConflicts.get(ch.id)}
+            onUpdate={(x) => updateThreadChange(i, x)}
+            onRemove={() => removeThreadChange(i)}
+          />
+        ))}
+        <div className="row">
+          <button className="btn" onClick={addChange}>
+            + Add change
+          </button>
+          <button className="btn" onClick={addThreadChange} disabled={c.threads.length === 0} title={c.threads.length ? '' : 'Create a thread first'}>
+            + Thread change
+          </button>
+        </div>
       </fieldset>
 
       <div className="actions">

@@ -84,13 +84,61 @@ export interface TimelineEntry {
   date: GameDate;
   /** tie-breaker for entries on the same date (lower first) */
   order: number;
+  /** full summary text (kept in sync with `blocks`; used for search, excerpts and references) */
   summary: string;
+  /**
+   * The summary as paragraph blocks. A block tagged with threads is a beat. Older entries
+   * without blocks are split on blank lines when read (see blocksOf).
+   */
+  blocks?: Block[];
   changes: Change[];
+  /** changes to threads: status, sides joining/leaving, side motivations */
+  threadChanges?: ThreadChange[];
   /** entity ids detected in summary at last save */
   refs: string[];
   createdAt: number;
   updatedAt: number;
 }
+
+/** One paragraph of a timeline entry summary. */
+export interface Block {
+  /** stable id, so tags survive edits and reordering */
+  id: string;
+  text: string;
+  /** threads this paragraph is a beat of */
+  threadIds: string[];
+  /** whether the players know this (shown once tagged). Defaults: session known, event unknown */
+  known: boolean;
+  /** entity ids named in this paragraph at last commit */
+  refs?: string[];
+}
+
+export const THREAD_STATUSES = ['Seeded', 'Simmering', 'Active', 'Climax', 'Resolved', 'Abandoned'] as const;
+
+/** A character or faction's stake in a thread. */
+export interface Side {
+  entityId: string;
+  motivation: string;
+}
+
+/** A story thread: a situation that develops through tagged beats across the timeline. */
+export interface Thread {
+  id: string;
+  title: string;
+  premise: string;
+  /** status before anything on the timeline; later changed by thread changes */
+  status: string;
+  /** sides before anything on the timeline */
+  sides: Side[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type ThreadChange =
+  | { id: string; threadId: string; op: 'status'; from: string | null; to: string }
+  | { id: string; threadId: string; op: 'motivation'; entityId: string; from: string | null; to: string }
+  | { id: string; threadId: string; op: 'addSide'; entityId: string; to: string }
+  | { id: string; threadId: string; op: 'removeSide'; entityId: string };
 
 export interface CalendarMonth {
   name: string;
@@ -121,7 +169,24 @@ export interface Settings {
  */
 export type Draft =
   | { id: string; kind: 'entity'; isNew: boolean; data: Entity; updatedAt: number }
-  | { id: string; kind: 'timeline'; isNew: boolean; data: TimelineEntry; updatedAt: number };
+  | { id: string; kind: 'timeline'; isNew: boolean; data: TimelineEntry; updatedAt: number }
+  | { id: string; kind: 'thread'; isNew: boolean; data: Thread; updatedAt: number };
+
+/** The summary of an entry as blocks; older entries are split on blank lines (deterministic ids). */
+export function blocksOf(entry: Pick<TimelineEntry, 'id' | 'summary' | 'blocks' | 'kind'>): Block[] {
+  if (entry.blocks?.length) return entry.blocks;
+  const parts = entry.summary.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  return (parts.length ? parts : ['']).map((text, i) => ({
+    id: `${entry.id}-p${i}`,
+    text,
+    threadIds: [],
+    known: entry.kind === 'session',
+  }));
+}
+
+export function joinBlocks(blocks: Block[]): string {
+  return blocks.map((b) => b.text.trim()).filter(Boolean).join('\n\n');
+}
 
 export function newId(): string {
   return crypto.randomUUID();

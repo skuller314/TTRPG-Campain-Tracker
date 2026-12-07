@@ -234,3 +234,65 @@ details.type-editor[open] > summary { margin-bottom: 8px; }
 .type-checks label { display: inline-flex; align-items: center; gap: 4px; color: var(--text); }
 .where { display: inline; }
 .card.notice.row { display: flex; }
+
+/* Threads and beats */
+.tag-thread { color: #e8b84a; border-color: #6b5a2d; }
+.thread-link { color: var(--warn); }
+.status { font-size: 0.72rem; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
+.status-active, .status-climax { color: var(--accent); border-color: #6b5432; }
+.status-simmering, .status-seeded { color: var(--accent-2); border-color: #34536a; }
+.status-resolved { color: var(--ok); border-color: #3a5b3d; }
+.status-abandoned { color: var(--muted); text-decoration: line-through; }
+.known-mark { font-size: 0.75rem; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--border); white-space: nowrap; background: transparent; }
+button.known-mark { cursor: pointer; }
+.known-mark.known { color: var(--ok); border-color: #3a5b3d; }
+.known-mark.unknown { color: var(--muted); border-style: dashed; }
+.known-mark .known-icon { font-weight: 700; }
+.known-mark.unknown .known-icon { opacity: 0.4; }
+.thread-chip {
+  font-size: 0.78rem; padding: 1px 8px; border-radius: 10px; margin-left: 4px;
+  border: 1px solid #6b5a2d; color: var(--warn); background: rgba(232, 184, 74, 0.06);
+}
+.thread-chip:hover { text-decoration: none; background: rgba(232, 184, 74, 0.16); }
+.beat-threads { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.beat-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.motivation { font-style: italic; }
+.spacer { flex: 1; }
+.grow { flex: 1; min-width: 200px; }
+.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 460px; }
+.stale { color: var(--warn); }
+
+/* Block editor */
+.block-editor { display: flex; flex-direction: column; gap: 6px; color: var(--text); }
+.block-row { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 10px; align-items: start; padding: 4px; border-radius: var(--radius); border-left: 3px solid transparent; }
+.block-row.is-beat { border-left-color: #6b5a2d; background: rgba(232, 184, 74, 0.03); }
+.block-text { width: 100%; resize: none; overflow: hidden; min-height: 2.6em; line-height: 1.55; }
+.block-margin { display: flex; flex-direction: column; gap: 4px; font-size: 0.9em; }
+.block-tags { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.block-tools { display: flex; align-items: center; gap: 2px; }
+.thread-tag { border-color: #6b5a2d; color: var(--warn); font-size: 0.85em; }
+.add-tag { color: var(--muted); }
+.thread-picker { min-width: 200px; }
+.motivation-change { flex-basis: 100%; display: flex; flex-direction: column; gap: 4px; }
+.motivation-change textarea { width: 100%; }
+.side-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+.field.block { margin-top: 12px; }
+
+/* Entry and thread pages */
+.entry-blocks { display: flex; flex-direction: column; gap: 12px; }
+.entry-block.is-beat { border-left: 3px solid #6b5a2d; padding-left: 10px; }
+.premise { color: var(--text); margin: 6px 0 4px; font-size: 1.02rem; }
+.story-head h2 { margin-bottom: 0.3em; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.seg button { background: var(--panel); border: none; padding: 5px 10px; cursor: pointer; color: var(--muted); }
+.seg button.on { background: var(--panel-2); color: var(--accent); }
+ol.story { list-style: none; padding: 0; margin: 8px 0 0; }
+.story-group { padding: 10px 0 14px; border-bottom: 1px solid var(--border); }
+.story-date { color: var(--muted); font-size: 0.9em; margin-bottom: 6px; }
+.beat { padding: 6px 10px; margin: 6px 0; border-left: 3px solid #3a5b3d; border-radius: 4px; }
+.beat.unknown { border-left: 3px dashed var(--border); background: rgba(255, 255, 255, 0.02); }
+.beat.focus { outline: 2px solid var(--warn); outline-offset: 2px; }
+.thread-event { font-size: 0.9em; color: var(--muted); padding: 4px 10px; }
+ul.sides li { padding: 6px 0; border-bottom: 1px solid var(--border); }
+ul.sides li:last-child { border-bottom: none; }
+@media (max-width: 900px) { .block-row { grid-template-columns: 1fr; } }

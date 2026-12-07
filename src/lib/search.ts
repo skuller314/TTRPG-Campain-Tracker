@@ -1,17 +1,20 @@
 // Global search: case-insensitive substring match on names and aliases. No fuzzy matching.
-import type { Entity } from './types';
+export interface Searchable {
+  name: string;
+  aliases: string[];
+}
 
-export interface SearchHit {
-  entity: Entity;
+export interface SearchHit<T extends Searchable = import('./types').Entity> {
+  entity: T;
   /** the alias that matched, if the match was not on the name */
   viaAlias?: string;
   rank: number;
 }
 
-export function searchEntities(entities: Entity[], query: string, limit = 30): SearchHit[] {
+export function searchEntities<T extends Searchable>(entities: T[], query: string, limit = 30): SearchHit<T>[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
-  const hits: SearchHit[] = [];
+  const hits: SearchHit<T>[] = [];
   for (const e of entities) {
     const name = e.name.toLowerCase();
     let rank = -1;

@@ -47,4 +47,8 @@ export const href = {
   newEntry: () => '#/timeline/new',
   setup: () => '#/setup',
   drafts: () => '#/drafts',
+  threads: () => '#/threads',
+  thread: (id: string, beatId?: string) => `#/thread/${id}${beatId ? `?beat=${beatId}` : ''}`,
+  editThread: (id: string) => `#/thread/${id}/edit`,
+  newThread: () => '#/threads/new',
 };

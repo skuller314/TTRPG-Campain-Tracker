@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { compareDates, formatDate, toOrdinal, weekdayOf } from './calendar';
 import { DEFAULT_CALENDAR as cal } from './calendar';
 import { defaultTypes, TYPE_IDS } from './defaults';
-import { connections, derive, descendants, presentAt, valueBefore } from './derive';
+import { connections, derive, descendants, presentAt, threadBefore, valueBefore } from './derive';
 import { migrateTypes } from './migrate';
 import { detectReferences } from './references';
 import { searchEntities } from './search';
-import type { Change, Entity, GameDate, TimelineEntry, Value } from './types';
+import { blocksOf, joinBlocks, type Block, type Change, type Entity, type GameDate, type Thread, type TimelineEntry, type Value } from './types';
 
 const types = defaultTypes();
 let n = 0;
@@ -238,5 +238,95 @@ describe('search', () => {
     expect(alias[0].entity.name).toBe('Varric');
     expect(alias[0].viaAlias).toBe('The Grey Duke');
     expect(searchEntities(entities, 'xyz')).toEqual([]);
+  });
+});
+
+describe('threads and beats', () => {
+  const widower: Thread = {
+    id: 'th-w', title: "The Widower's Vengeance", premise: '', status: 'Seeded',
+    sides: [{ entityId: marty.id, motivation: 'Find his wife’s killer' }], createdAt: 0, updatedAt: 0,
+  };
+  const circle2: Thread = { id: 'th-c', title: 'The Iron Circle Rises', premise: '', status: 'Simmering', sides: [], createdAt: 0, updatedAt: 0 };
+  const threads = [widower, circle2];
+  const blk = (id: string, text: string, threadIds: string[], known: boolean): Block => ({ id, text, threadIds, known });
+  const s1: TimelineEntry = {
+    ...entry('s1', d(1492, 3, 3), []),
+    blocks: [
+      blk('b1', 'Marty asked the party for help.', ['th-w'], true),
+      blk('b2', 'Unrelated shopping trip.', [], true),
+      blk('b3', 'The ledger ties the killer to the Iron Circle.', ['th-w', 'th-c'], true),
+    ],
+    threadChanges: [{ id: 'tc1', threadId: 'th-w', op: 'status', from: 'Seeded', to: 'Active' }],
+  };
+  const ev: TimelineEntry = {
+    ...entry('ev', d(1492, 3, 5), []),
+    kind: 'event',
+    blocks: [blk('b4', 'Varric swears vengeance on the party.', ['th-w'], false)],
+    threadChanges: [{ id: 'tc2', threadId: 'th-w', op: 'addSide', entityId: varric.id, to: 'Make the party pay' }],
+  };
+  const s2: TimelineEntry = {
+    ...entry('s2', d(1492, 3, 9), []),
+    blocks: [blk('b5', 'Marty gives up the hunt.', ['th-w'], true)],
+    threadChanges: [
+      { id: 'tc3', threadId: 'th-w', op: 'motivation', entityId: marty.id, from: 'Find his wife’s killer', to: 'Leave town' },
+      { id: 'tc4', threadId: 'th-w', op: 'motivation', entityId: circle.id, from: null, to: 'x' },
+    ],
+  };
+
+  it('collects only tagged paragraphs, in in-world order, shared across threads', () => {
+    const r = derive(cal, types, entities, [s2, ev, s1], { threads });
+    const w = r.threads.get('th-w')!;
+    expect(w.beats.map((b) => b.block.id)).toEqual(['b1', 'b3', 'b4', 'b5']);
+    expect(r.threads.get('th-c')!.beats.map((b) => b.block.id)).toEqual(['b3']);
+    // the same block object is shared, so known/unknown is the same in both threads
+    expect(w.beats[1].block).toBe(r.threads.get('th-c')!.beats[0].block);
+    expect(w.lastTouched?.id).toBe('s2');
+  });
+
+  it('tracks status, sides and changing motivations over time (and as of a date)', () => {
+    const now = derive(cal, types, entities, [s1, ev, s2], { threads });
+    const w = now.threads.get('th-w')!;
+    expect(w.status).toBe('Active');
+    expect([...w.sides.entries()]).toEqual([
+      [marty.id, 'Leave town'],
+      [varric.id, 'Make the party pay'],
+    ]);
+    expect(now.conflicts.get('tc4')).toMatch(/not a side/);
+    expect(now.conflictCount.get('s2')).toBe(1);
+
+    const before = derive(cal, types, entities, [s1, ev, s2], { threads, cutoff: d(1492, 3, 6) });
+    const wb = before.threads.get('th-w')!;
+    expect(wb.sides.get(marty.id)).toBe('Find his wife’s killer');
+    expect(wb.sides.get(varric.id)).toBe('Make the party pay');
+    expect(wb.beats.map((b) => b.block.id)).toEqual(['b1', 'b3', 'b4']);
+  });
+
+  it('flags stale "from" values and removal of absent sides', () => {
+    const bad: TimelineEntry = {
+      ...entry('bad', d(1492, 3, 10), []),
+      threadChanges: [
+        { id: 'x1', threadId: 'th-w', op: 'status', from: 'Seeded', to: 'Resolved' },
+        { id: 'x2', threadId: 'th-w', op: 'removeSide', entityId: town.id },
+        { id: 'x3', threadId: 'gone', op: 'status', from: null, to: 'Active' },
+      ],
+    };
+    const r = derive(cal, types, entities, [s1, bad], { threads });
+    expect(r.conflicts.get('x1')).toMatch(/Active/);
+    expect(r.conflicts.get('x2')).toMatch(/not a side/);
+    expect(r.conflicts.get('x3')).toMatch(/deleted/);
+  });
+
+  it('threadBefore gives the state just before a change in a draft', () => {
+    const t = threadBefore(cal, types, entities, [s1, ev], threads, s2, 1, 'th-w')!;
+    expect(t.sides.get(marty.id)).toBe('Leave town');
+    const t0 = threadBefore(cal, types, entities, [s1, ev], threads, s2, 0, 'th-w')!;
+    expect(t0.sides.get(marty.id)).toBe('Find his wife’s killer');
+  });
+
+  it('splits older summaries into blocks on blank lines', () => {
+    const old = { id: 'o', kind: 'event' as const, summary: 'One.\n\nTwo\nstill two.\n\n\nThree.' };
+    expect(blocksOf(old).map((b) => b.text)).toEqual(['One.', 'Two\nstill two.', 'Three.']);
+    expect(blocksOf(old)[0]).toMatchObject({ id: 'o-p0', threadIds: [], known: false });
+    expect(joinBlocks(blocksOf(old))).toBe('One.\n\nTwo\nstill two.\n\nThree.');
   });
 });

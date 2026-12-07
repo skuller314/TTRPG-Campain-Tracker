@@ -381,3 +381,58 @@ export function ReadOnlyNotice() {
     </div>
   );
 }
+
+/** Link to a thread (optionally positioned at one of its beats). */
+export function ThreadLink({ id, beatId }: { id: string; beatId?: string }) {
+  const c = useCampaign();
+  const t = c.threadById.get(id);
+  if (!t) return <span className="muted">(deleted thread)</span>;
+  return (
+    <a className="thread-link" href={href.thread(id, beatId)}>
+      {t.title || 'Untitled thread'}
+    </a>
+  );
+}
+
+export function StatusBadge({ status }: { status: string }) {
+  return <span className={`status status-${status.toLowerCase().replace(/\W+/g, '-')}`}>{status || '—'}</span>;
+}
+
+/** Full check = the players know this beat; half check = they don't. */
+export function KnownMark({ known, onToggle }: { known: boolean; onToggle?: () => void }) {
+  const label = known ? 'Known to the players' : 'Unknown to the players';
+  const body = (
+    <>
+      <span className="known-icon" aria-hidden>
+        ✔
+      </span>{' '}
+      {known ? 'Known' : 'Unknown'}
+    </>
+  );
+  return onToggle ? (
+    <button type="button" className={'known-mark ' + (known ? 'known' : 'unknown')} title={`${label} (click to change)`} onClick={onToggle}>
+      {body}
+    </button>
+  ) : (
+    <span className={'known-mark ' + (known ? 'known' : 'unknown')} title={label}>
+      {body}
+    </span>
+  );
+}
+
+/** Chips for every thread a beat is tagged with; each links to that thread at this beat. */
+export function BeatThreadChips({ threadIds, beatId, exclude }: { threadIds: string[]; beatId: string; exclude?: string }) {
+  const c = useCampaign();
+  const ids = threadIds.filter((t) => t !== exclude && c.threadById.has(t));
+  if (!ids.length) return null;
+  return (
+    <span className="beat-threads">
+      {exclude && <span className="muted small">also in </span>}
+      {ids.map((t) => (
+        <a key={t} className="thread-chip" href={href.thread(t, beatId)}>
+          {c.threadById.get(t)!.title || 'Untitled thread'}
+        </a>
+      ))}
+    </span>
+  );
+}
