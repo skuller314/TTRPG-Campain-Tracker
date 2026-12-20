@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import {
+  ChangeText,
   ConflictBadge,
+  DraftBanner,
   DateText,
   EntityLink,
   EntryTitle,
@@ -8,26 +10,13 @@ import {
   TypeTag,
   StatusBadge,
   ThreadLink,
-  ValueView,
   WhereView,
   entryLabel,
 } from '../components/common';
-import { db } from '../lib/db';
 import { ancestors, locationField, presentAt, type HistoryItem, type ThreadState, type WhereaboutsItem } from '../lib/derive';
-import type { Entity, TimelineEntry } from '../lib/types';
+import { pushTo, type Entity, type TimelineEntry } from '../lib/types';
 import { href } from '../router';
 import { useCampaign } from '../store';
-
-export function ChangeText({ item }: { item: Pick<HistoryItem, 'change' | 'before'> }) {
-  const { change } = item;
-  if (change.op === 'add') return <><span className="op">+ joins</span> <ValueView value={change.to} /></>;
-  if (change.op === 'remove') return <><span className="op">− leaves</span> <ValueView value={change.to} /></>;
-  return (
-    <>
-      <ValueView value={change.from} /> <span className="op">→</span> <ValueView value={change.to} />
-    </>
-  );
-}
 
 function LocationTree({ rootId, depth = 0 }: { rootId: string; depth?: number }) {
   const c = useCampaign();
@@ -66,29 +55,6 @@ function WithTree({ carrierId, depth = 0, seen = new Set<string>() }: { carrierI
   );
 }
 
-function DraftBanner({ id, kind }: { id: string; kind: 'entity' | 'timeline' | 'thread' }) {
-  const c = useCampaign();
-  if (!c.draftById.has(id)) return null;
-  const label = { entity: 'entry', timeline: 'timeline entry', thread: 'thread' }[kind];
-  const resume = { entity: href.editEntity, timeline: href.editEntry, thread: href.editThread }[kind](id);
-  return (
-    <div className="card notice row">
-      <span>You have unsaved draft edits to this {label}.</span>
-      {!c.readOnly && (
-        <a className="btn small" href={resume}>
-          Resume draft
-        </a>
-      )}
-      <button
-        className="btn small ghost"
-        onClick={() => confirm('Discard the draft edits?') && db.drafts.delete(id)}
-      >
-        Discard
-      </button>
-    </div>
-  );
-}
-export { DraftBanner };
 
 export function EntityPage({ id }: { id: string }) {
   const c = useCampaign();
@@ -132,15 +98,14 @@ export function EntityPage({ id }: { id: string }) {
   const connGroups = new Map<string, Entity[]>();
   for (const x of conns) {
     const key = `${c.typeById.get(x.entity.typeId)?.plural ?? '?'} — ${x.field.name}`;
-    if (!connGroups.has(key)) connGroups.set(key, []);
-    connGroups.get(key)!.push(x.entity);
+    pushTo(connGroups, key, x.entity);
   }
   const hasCompany = (c.derived.withThem.get(entity.id) ?? []).length > 0;
   // Threads: where this entry is a side (with its current motivation), or is named in a beat.
   const entityThreads = { sides: [] as { ts: ThreadState; motivation: string }[], mentioned: [] as ThreadState[] };
   for (const ts of c.derived.threads.values()) {
     if (ts.sides.has(entity.id)) entityThreads.sides.push({ ts, motivation: ts.sides.get(entity.id)! });
-    else if (ts.beats.some((b) => b.block.refs?.includes(entity.id))) entityThreads.mentioned.push(ts);
+    else if (ts.beats.some((b) => b.block.refs.includes(entity.id))) entityThreads.mentioned.push(ts);
   }
 
   return (
@@ -187,7 +152,7 @@ export function EntityPage({ id }: { id: string }) {
                     </div>
                     {items.map((h) => (
                       <div key={h.change.id} className={'change-line' + (h.conflict ? ' has-conflict' : '')}>
-                        {c.field(entity.typeId, h.change.fieldId)?.name ?? '?'}: <ChangeText item={h} />
+                        {c.field(entity.typeId, h.change.fieldId)?.name ?? '?'}: <ChangeText change={h.change} />
                       </div>
                     ))}
                     {moved && (
@@ -281,7 +246,7 @@ export function EntityPage({ id }: { id: string }) {
                           </li>
                           {hist.map((h) => (
                             <li key={h.change.id} className={h.conflict ? 'has-conflict' : ''} title={h.conflict ?? ''}>
-                              <DateText date={h.entry.date} /> — <ChangeText item={h} />{' '}
+                              <DateText date={h.entry.date} /> — <ChangeText change={h.change} />{' '}
                               <a className="small" href={href.entry(h.entry.id)}>
                                 ({entryLabel(h.entry)})
                               </a>

@@ -1,10 +1,10 @@
 // Global search: case-insensitive substring match on names and aliases. No fuzzy matching.
-export interface Searchable {
+interface Searchable {
   name: string;
   aliases: string[];
 }
 
-export interface SearchHit<T extends Searchable = import('./types').Entity> {
+interface SearchHit<T extends Searchable = import('./types').Entity> {
   entity: T;
   /** the alias that matched, if the match was not on the name */
   viaAlias?: string;

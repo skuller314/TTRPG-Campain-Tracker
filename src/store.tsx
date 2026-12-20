@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { db } from './lib/db';
 import { connections, derive, type Connection, type Derived } from './lib/derive';
-import type { Draft, Entity, EntityType, FieldDef, GameDate, Settings, Thread, TimelineEntry } from './lib/types';
+import { entryRefs, type Draft, type Entity, type EntityType, type FieldDef, type GameDate, type Settings, type Thread, type TimelineEntry } from './lib/types';
 
 export interface Campaign {
   settings: Settings;
@@ -66,7 +66,7 @@ export function CampaignProvider({ children }: { children: ReactNode }) {
       return referencedBy.get(id)!;
     };
     for (const e of entities) for (const r of e.refs) slot(r).entities.push(e);
-    for (const t of derived.sorted) for (const r of t.refs) slot(r).timeline.push(t);
+    for (const t of derived.sorted) for (const r of entryRefs(t)) slot(r).timeline.push(t);
     return {
       settings,
       types,

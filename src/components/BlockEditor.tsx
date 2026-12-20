@@ -8,10 +8,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEv
 import { db } from '../lib/db';
 import { newId, type Block, type Thread } from '../lib/types';
 import { useCampaign } from '../store';
-import { KnownMark } from './common';
+import { Chip, KnownMark } from './common';
 
 function newBlock(text = ''): Block {
-  return { id: newId(), text, threadIds: [], known: true };
+  return { id: newId(), text, threadIds: [], known: true, refs: [] };
 }
 
 function AutoTextarea({
@@ -235,17 +235,9 @@ export function BlockEditor({
           <div className="block-margin">
             <div className="block-tags">
               {b.threadIds.map((t) => (
-                <span key={t} className="chip thread-tag">
+                <Chip key={t} className="thread-tag" label="Remove thread tag" onRemove={() => set(i, { threadIds: b.threadIds.filter((x) => x !== t) })}>
                   {c.threadById.get(t)?.title || '(deleted thread)'}
-                  <button
-                    type="button"
-                    className="chip-x"
-                    aria-label="Remove thread tag"
-                    onClick={() => set(i, { threadIds: b.threadIds.filter((x) => x !== t) })}
-                  >
-                    ×
-                  </button>
-                </span>
+                </Chip>
               ))}
               {tagging === b.id ? (
                 <ThreadTagPicker exclude={b.threadIds} onPick={(id) => { addTag(i, id); setTagging(null); }} onClose={() => setTagging(null)} />

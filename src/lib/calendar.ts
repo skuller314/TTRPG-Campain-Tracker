@@ -25,7 +25,7 @@ export const DEFAULT_CALENDAR: CalendarConfig = {
   epochWeekday: 0,
 };
 
-export function daysInYear(cal: CalendarConfig): number {
+function daysInYear(cal: CalendarConfig): number {
   return cal.months.reduce((s, m) => s + Math.max(1, m.days), 0);
 }
 

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { db } from './lib/db';
 import type { Draft, Entity, Thread, TimelineEntry } from './lib/types';
+import { navigate } from './router';
 
 /** JSON with sorted keys, so key order never makes two equal objects look different. */
 function stable(v: unknown): string {
@@ -13,7 +14,7 @@ function stable(v: unknown): string {
   );
 }
 
-export function sameContent<T extends { updatedAt: number }>(a: T, b: T): boolean {
+function sameContent<T extends { updatedAt: number }>(a: T, b: T): boolean {
   return stable({ ...a, updatedAt: 0 }) === stable({ ...b, updatedAt: 0 });
 }
 
@@ -69,10 +70,18 @@ export function useAutosaveDraft<T extends Entity | TimelineEntry | Thread>(
     };
   }, [flush]);
 
-  /** Call after commit or discard so closing the editor doesn't re-create the draft. */
-  const finish = useCallback(() => {
-    done.current = true;
+  /**
+   * Ends editing: runs `work` (writing the committed version, or deleting it) and removes the
+   * draft in one transaction, then goes to `to`. With no work, the draft is simply discarded.
+   */
+  const close = useCallback(async (to: string, work?: () => Promise<unknown>) => {
+    done.current = true; // so leaving the editor doesn't save the draft again
+    await db.transaction('rw', db.tables, async () => {
+      await work?.();
+      await db.drafts.delete(latest.current.id);
+    });
+    navigate(to);
   }, []);
 
-  return { finish };
+  return { close };
 }

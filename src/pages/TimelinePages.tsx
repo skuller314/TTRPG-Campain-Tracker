@@ -1,12 +1,14 @@
 import { useState } from 'react';
-import { BeatThreadChips, ConflictBadge, DateText, EntityLink, EntryTitle, KnownMark, TypeTag, entryLabel } from '../components/common';
-import { db } from '../lib/db';
+import { BeatThreadChips, ChangeText, ConflictBadge, DateText, DraftBanner, EntityLink, EntryTitle, KnownMark, TypeTag, entryLabel } from '../components/common';
 import { sortTimeline } from '../lib/derive';
-import { blocksOf } from '../lib/types';
+import { entryRefs, entryText } from '../lib/types';
 import { href } from '../router';
 import { useCampaign } from '../store';
-import { ChangeText, DraftBanner } from './EntityPage';
 import { ThreadEventText } from './ThreadPages';
+
+function excerpt(text: string): string {
+  return text.length > 220 ? text.slice(0, 220) + '…' : text;
+}
 
 export function TimelinePage() {
   const c = useCampaign();
@@ -18,7 +20,7 @@ export function TimelinePage() {
   const list = all.filter(
     (t) =>
       (kind === 'all' || t.kind === kind) &&
-      (!q || t.summary.toLowerCase().includes(q) || t.sessionName.toLowerCase().includes(q)),
+      (!q || entryText(t).toLowerCase().includes(q) || t.sessionName.toLowerCase().includes(q)),
   );
   const totalConflicts = [...c.derived.conflictCount.values()].reduce((a, b) => a + b, 0);
 
@@ -58,7 +60,7 @@ export function TimelinePage() {
                   {c.draftById.has(t.id) && <span className="draft-tag">draft edits</span>}
                   {!c.derived.included.has(t.id) && <span className="muted small">after the viewed date</span>}
                 </div>
-                <p className="excerpt">{t.summary.length > 220 ? t.summary.slice(0, 220) + '…' : t.summary}</p>
+                <p className="excerpt">{excerpt(entryText(t))}</p>
               </div>
             </li>
           ))}
@@ -79,6 +81,7 @@ export function TimelineEntryPage({ id }: { id: string }) {
       </div>
     );
   }
+  const refs = entryRefs(entry);
   const all = sortTimeline(c.settings.calendar, c.timeline);
   const idx = all.findIndex((t) => t.id === id);
   const prev = all[idx - 1];
@@ -109,7 +112,7 @@ export function TimelineEntryPage({ id }: { id: string }) {
         <DateText date={entry.date} />
       </p>
       <div className="entry-blocks">
-        {blocksOf(entry).map((b) => (
+        {entry.blocks.map((b) => (
           <div key={b.id} className={'entry-block' + (b.threadIds.length ? ' is-beat' : '')}>
             <div className="prose">{b.text}</div>
             {b.threadIds.length > 0 && (
@@ -122,11 +125,11 @@ export function TimelineEntryPage({ id }: { id: string }) {
         ))}
       </div>
 
-      {(entry.threadChanges ?? []).length > 0 && (
+      {entry.threadChanges.length > 0 && (
         <section>
           <h2>Thread changes</h2>
           <ul className="changes">
-            {(entry.threadChanges ?? []).map((ch) => {
+            {entry.threadChanges.map((ch) => {
               const conflict = c.derived.conflicts.get(ch.id) ?? null;
               return (
                 <li key={ch.id} className={conflict ? 'has-conflict' : ''}>
@@ -153,7 +156,7 @@ export function TimelineEntryPage({ id }: { id: string }) {
               const conflict = c.derived.conflicts.get(ch.id);
               return (
                 <li key={ch.id} className={conflict ? 'has-conflict' : ''}>
-                  <EntityLink id={ch.entityId} /> – {field?.name ?? '(missing field)'} – <ChangeText item={{ change: ch, before: null }} />
+                  <EntityLink id={ch.entityId} /> – {field?.name ?? '(missing field)'} – <ChangeText change={ch} />
                   {conflict && (
                     <div className="conflict-msg">
                       ⚠ {conflict} <a href={href.editEntry(entry.id)}>Fix in editor</a>
@@ -168,9 +171,9 @@ export function TimelineEntryPage({ id }: { id: string }) {
 
       <section className="refs">
         <h2>References</h2>
-        {entry.refs.length ? (
+        {refs.length ? (
           <ul className="ref-list">
-            {entry.refs.map((r) => (
+            {refs.map((r) => (
               <li key={r}>
                 <EntityLink id={r} /> {c.entityById.get(r) && <TypeTag typeId={c.entityById.get(r)!.typeId} />}
               </li>
@@ -180,142 +183,6 @@ export function TimelineEntryPage({ id }: { id: string }) {
           <p className="muted small">No entries are named in this summary.</p>
         )}
       </section>
-    </div>
-  );
-}
-
-export function HomePage() {
-  const c = useCampaign();
-  const recent = [...c.derived.sorted].reverse().slice(0, 6);
-  const edited = [...c.entities].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 10);
-  const conflicted = c.derived.sorted.filter((t) => c.derived.conflictCount.get(t.id));
-  const latest = c.derived.sorted[c.derived.sorted.length - 1];
-  return (
-    <div className="page">
-      <div className="page-head">
-        <h1>{c.settings.campaignName}</h1>
-      </div>
-      <p className="muted">
-        {latest ? (
-          <>
-            Latest in-world date: <DateText date={latest.date} />
-          </>
-        ) : (
-          'No timeline entries yet.'
-        )}{' '}
-        · Press <kbd>Ctrl</kbd>+<kbd>K</kbd> or <kbd>/</kbd> to search.
-      </p>
-      {conflicted.length > 0 && (
-        <section className="card notice">
-          <h3>⚠ Entries with conflicts</h3>
-          <ul className="plain">
-            {conflicted.map((t) => (
-              <li key={t.id}>
-                <EntryTitle entry={t} /> <ConflictBadge count={c.derived.conflictCount.get(t.id)!} />
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      <div className="two-col">
-        <section className="card">
-          <h3>Recent timeline</h3>
-          {recent.length ? (
-            <ul className="plain">
-              {recent.map((t) => (
-                <li key={t.id}>
-                  <span className="muted small">
-                    <DateText date={t.date} />
-                  </span>{' '}
-                  <EntryTitle entry={t} />
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="muted small">
-              <a href={href.newEntry()}>Add your first session or event</a>
-            </p>
-          )}
-        </section>
-        <section className="card">
-          <h3>Recently edited</h3>
-          {edited.length ? (
-            <ul className="plain">
-              {edited.map((e) => (
-                <li key={e.id}>
-                  <EntityLink entity={e} /> <TypeTag typeId={e.typeId} />
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="muted small">No entries yet. Pick a type in the sidebar to start your wiki.</p>
-          )}
-        </section>
-      </div>
-    </div>
-  );
-}
-
-export function DraftsPage() {
-  const c = useCampaign();
-  return (
-    <div className="page">
-      <div className="page-head">
-        <h1>Drafts</h1>
-      </div>
-      <p className="muted small">
-        Work in progress. Drafts aren’t searchable, aren’t linked from other pages, and don’t affect the timeline
-        until you commit them. Each entry has at most one draft.
-      </p>
-      {c.drafts.length === 0 ? (
-        <p className="muted">No drafts.</p>
-      ) : (
-        <table className="list">
-          <thead>
-            <tr>
-              <th>Draft</th>
-              <th>Kind</th>
-              <th>Last edited</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {c.drafts.map((d) => {
-              const label =
-                d.kind === 'entity'
-                  ? d.data.name.trim() || `Untitled ${c.typeById.get(d.data.typeId)?.name ?? 'entry'}`
-                  : d.kind === 'thread'
-                    ? d.data.title.trim() || 'Untitled thread'
-                    : d.data.sessionName.trim() || d.data.summary.trim().slice(0, 50) || 'Untitled timeline entry';
-              const open = d.kind === 'entity' ? href.editEntity(d.id) : d.kind === 'thread' ? href.editThread(d.id) : href.editEntry(d.id);
-              const what =
-                d.kind === 'entity' ? (c.typeById.get(d.data.typeId)?.name ?? 'entry').toLowerCase() : d.kind === 'thread' ? 'thread' : d.data.kind;
-              return (
-                <tr key={d.id}>
-                  <td>
-                    {c.readOnly ? label : <a href={open}>{label}</a>}
-                  </td>
-                  <td>
-                    {d.isNew ? 'New ' : 'Edits to '}
-                    {what}
-                  </td>
-                  <td className="muted small">{new Date(d.updatedAt).toLocaleString()}</td>
-                  <td className="nowrap">
-                    {!c.readOnly && (
-                      <a className="btn small" href={open}>
-                        Resume
-                      </a>
-                    )}{' '}
-                    <button className="btn small ghost" onClick={() => confirm(`Discard the draft “${label}”?`) && db.drafts.delete(d.id)}>
-                      Discard
-                    </button>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
     </div>
   );
 }

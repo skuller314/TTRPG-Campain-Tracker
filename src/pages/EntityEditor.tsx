@@ -1,10 +1,10 @@
 import { useCallback, useState } from 'react';
-import { ChipInput, FieldValueEditor } from '../components/common';
+import { ChipInput, EditorActions, FieldValueEditor } from '../components/common';
 import { db } from '../lib/db';
 import { ancestors } from '../lib/derive';
 import { detectReferences } from '../lib/references';
 import { newId, type Entity, type FieldState } from '../lib/types';
-import { href, navigate } from '../router';
+import { href } from '../router';
 import { useCampaign } from '../store';
 import { useAutosaveDraft } from '../useDraft';
 
@@ -37,7 +37,7 @@ export function EntityEditor({ id, typeId, parentId }: { id?: string; typeId?: s
   const onFirstSave = useCallback(() => {
     if (!existing) history.replaceState(null, '', `#/entity/${draft.id}/edit`);
   }, [existing, draft.id]);
-  const { finish } = useAutosaveDraft('entity', draft, existing, isBlankEntity, onFirstSave);
+  const { close } = useAutosaveDraft('entity', draft, existing, isBlankEntity, onFirstSave);
 
   if (id && !existing && !saved) return <div className="page"><p>That entry or draft doesn’t exist.</p></div>;
   const type = c.typeById.get(draft.typeId);
@@ -61,19 +61,12 @@ export function EntityEditor({ id, typeId, parentId }: { id?: string; typeId?: s
     // References are recomputed only here, when edited prose is committed, against the names that exist right now.
     const proseChanged = !existing || existing.prose !== draft.prose;
     const refs = proseChanged ? detectReferences(draft.prose, c.entities, draft.id) : draft.refs;
-    finish();
-    await db.transaction('rw', db.entities, db.drafts, async () => {
-      await db.entities.put({ ...draft, name, refs, updatedAt: Date.now() });
-      await db.drafts.delete(draft.id);
-    });
-    navigate(`/entity/${draft.id}`);
+    await close(`/entity/${draft.id}`, () => db.entities.put({ ...draft, name, refs, updatedAt: Date.now() }));
   };
 
   const discard = async () => {
     if (!confirm(existing ? 'Discard your unsaved edits?' : 'Discard this new entry?')) return;
-    finish();
-    await db.drafts.delete(draft.id);
-    navigate(existing ? `/entity/${existing.id}` : `/type/${draft.typeId}`);
+    await close(existing ? `/entity/${existing.id}` : `/type/${draft.typeId}`);
   };
 
   const remove = async () => {
@@ -83,15 +76,12 @@ export function EntityEditor({ id, typeId, parentId }: { id?: string; typeId?: s
       ? `Delete “${existing.name}”? ${uses} timeline entr${uses === 1 ? 'y has changes' : 'ies have changes'} for it; those changes will be flagged.`
       : `Delete “${existing.name}”?`;
     if (!confirm(msg)) return;
-    finish();
-    await db.transaction('rw', db.entities, db.drafts, async () => {
+    await close(`/type/${existing.typeId}`, async () => {
       // Children of a deleted location move up to its parent.
       const kids = c.entities.filter((e) => e.parentId === existing.id);
       for (const k of kids) await db.entities.put({ ...k, parentId: existing.parentId });
       await db.entities.delete(existing.id);
-      await db.drafts.delete(existing.id);
     });
-    navigate(`/type/${existing.typeId}`);
   };
 
   // Note: fields are wrapped in <div>, not <label>. A label forwards clicks anywhere inside
@@ -184,22 +174,13 @@ export function EntityEditor({ id, typeId, parentId }: { id?: string; typeId?: s
         />
       </label>
 
-      <div className="actions">
-        <button className="btn primary" onClick={commit}>
-          Commit
-        </button>
-        <a className="btn" href={existing ? href.entity(existing.id) : href.drafts()}>
-          Keep as draft &amp; close
-        </a>
-        <button className="btn" onClick={discard}>
-          Discard draft
-        </button>
-        {existing && (
-          <button className="btn danger right" onClick={remove}>
-            Delete entry
-          </button>
-        )}
-      </div>
+      <EditorActions
+        onCommit={commit}
+        closeHref={existing ? href.entity(existing.id) : href.drafts()}
+        onDiscard={discard}
+        onDelete={existing && remove}
+        deleteLabel="Delete entry"
+      />
     </div>
   );
 }

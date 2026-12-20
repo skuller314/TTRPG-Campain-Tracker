@@ -1,8 +1,9 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { clampDate, formatDate, weekdayOf } from '../lib/calendar';
+import { db } from '../lib/db';
 import type { Whereabouts } from '../lib/derive';
 import { searchEntities } from '../lib/search';
-import type { Entity, FieldDef, FieldState, GameDate, TimelineEntry, Value } from '../lib/types';
+import { asList, entryText, type Change, type Entity, type FieldDef, type FieldState, type GameDate, type TimelineEntry, type Value } from '../lib/types';
 import { href } from '../router';
 import { useCampaign } from '../store';
 
@@ -30,8 +31,8 @@ export function ValueView({ value }: { value: Value | null | undefined }) {
 }
 
 export function StateView({ state }: { state: FieldState | undefined }) {
-  if (!state || (Array.isArray(state) && state.length === 0)) return <span className="muted">—</span>;
-  const list = Array.isArray(state) ? state : [state];
+  const list = asList(state);
+  if (!list.length) return <span className="muted">—</span>;
   return (
     <span className="state-list">
       {list.map((v, i) => (
@@ -66,7 +67,7 @@ export function EntryTitle({ entry }: { entry: TimelineEntry }) {
 /** Title for a timeline entry: its name, or the start of its summary for untitled events. */
 export function entryLabel(entry: TimelineEntry): string {
   if (entry.sessionName.trim()) return entry.sessionName;
-  const first = entry.summary.trim().split(/\n/)[0];
+  const first = entryText(entry).split(/\n/)[0];
   return first.length > 60 ? first.slice(0, 57).trimEnd() + '…' : first || 'Untitled';
 }
 
@@ -254,7 +255,7 @@ export function FieldValueEditor({
   onChange: (v: FieldState) => void;
   selfId?: string;
 }) {
-  const list = !value ? [] : Array.isArray(value) ? value : [value];
+  const list = asList(value);
   if (field.kind === 'text' && !field.multi) {
     const v = list[0];
     return (
@@ -274,12 +275,9 @@ export function FieldValueEditor({
   return (
     <div className="value-editor">
       {list.map((v, i) => (
-        <span className="chip" key={i}>
+        <Chip key={i} onRemove={() => remove(i)}>
           <ValueView value={v} />
-          <button type="button" className="chip-x" onClick={() => remove(i)} aria-label="Remove">
-            ×
-          </button>
-        </span>
+        </Chip>
       ))}
       {(field.multi || list.length === 0) && (
         <Picker
@@ -342,12 +340,9 @@ export function ChipInput({
   return (
     <div className="value-editor">
       {values.map((v, i) => (
-        <span className="chip" key={v + i}>
+        <Chip key={v + i} onRemove={() => onChange(values.filter((_, j) => j !== i))} label={`Remove ${v}`}>
           {v}
-          <button type="button" className="chip-x" onClick={() => onChange(values.filter((_, j) => j !== i))} aria-label={`Remove ${v}`}>
-            ×
-          </button>
-        </span>
+        </Chip>
       ))}
       <input
         value={text}
@@ -434,5 +429,97 @@ export function BeatThreadChips({ threadIds, beatId, exclude }: { threadIds: str
         </a>
       ))}
     </span>
+  );
+}
+
+/** A value in a chip; only its × removes it (clicks anywhere else do nothing). */
+export function Chip({
+  children,
+  onRemove,
+  label = 'Remove',
+  className = '',
+}: {
+  children: ReactNode;
+  onRemove?: () => void;
+  label?: string;
+  className?: string;
+}) {
+  return (
+    <span className={`chip ${className}`.trim()}>
+      {children}
+      {onRemove && (
+        <button type="button" className="chip-x" onClick={onRemove} aria-label={label}>
+          ×
+        </button>
+      )}
+    </span>
+  );
+}
+
+/** One timeline change, e.g. "Alive → Dead" or "+ joins Iron Circle". */
+export function ChangeText({ change }: { change: Change }) {
+  if (change.op === 'add') return <><span className="op">+ joins</span> <ValueView value={change.to} /></>;
+  if (change.op === 'remove') return <><span className="op">− leaves</span> <ValueView value={change.to} /></>;
+  return (
+    <>
+      <ValueView value={change.from} /> <span className="op">→</span> <ValueView value={change.to} />
+    </>
+  );
+}
+
+/** Shown on a page whose entry, timeline entry or thread has unsaved draft edits. */
+export function DraftBanner({ id, kind }: { id: string; kind: 'entity' | 'timeline' | 'thread' }) {
+  const c = useCampaign();
+  if (!c.draftById.has(id)) return null;
+  const label = { entity: 'entry', timeline: 'timeline entry', thread: 'thread' }[kind];
+  const resume = { entity: href.editEntity, timeline: href.editEntry, thread: href.editThread }[kind](id);
+  return (
+    <div className="card notice row">
+      <span>You have unsaved draft edits to this {label}.</span>
+      {!c.readOnly && (
+        <a className="btn small" href={resume}>
+          Resume draft
+        </a>
+      )}
+      <button className="btn small ghost" onClick={() => confirm('Discard the draft edits?') && db.drafts.delete(id)}>
+        Discard
+      </button>
+    </div>
+  );
+}
+
+/** The buttons at the bottom of every editor. */
+export function EditorActions({
+  onCommit,
+  closeHref,
+  onDiscard,
+  onDelete,
+  deleteLabel,
+}: {
+  onCommit: () => void;
+  /** where "Keep as draft & close" goes */
+  closeHref: string;
+  onDiscard: () => void;
+  /** only for something already committed */
+  onDelete?: () => void;
+  deleteLabel: string;
+}) {
+  return (
+    <div className="actions">
+      <button className="btn primary" onClick={onCommit}>
+        Commit
+      </button>
+      <a className="btn" href={closeHref}>
+        Keep as draft &amp; close
+      </a>
+      <button className="btn" onClick={onDiscard}>
+        Discard draft
+      </button>
+      {onDelete && (
+        <button className="btn danger right" onClick={onDelete}>
+          {deleteLabel}
+        </button>
+      )}
+    </div>
   );
 }

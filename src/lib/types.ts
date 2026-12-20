@@ -1,11 +1,9 @@
 // Core data model. See PLAN.md.
 
-export type FieldKind = 'choice' | 'ref' | 'text';
-
 export interface FieldDef {
   id: string;
   name: string;
-  kind: FieldKind;
+  kind: 'choice' | 'ref' | 'text';
   /** tracked fields change only via timeline changes; static fields are edited on the wiki page */
   tracked: boolean;
   /** multi-valued fields hold a set of values and are changed with add/remove */
@@ -14,8 +12,6 @@ export interface FieldDef {
   options?: string[];
   /** for 'ref' fields: entity types the value may point to (empty/undefined = any type) */
   refTypeIds?: string[];
-  /** @deprecated pre-v2 single target type; migrated to refTypeIds */
-  refTypeId?: string;
   /**
    * Marks the field that says where this entry is. It may point at a place (an entry of a
    * nested type, e.g. Location) or at something else that has a location (a group, a
@@ -64,13 +60,11 @@ export interface GameDate {
   day: number;
 }
 
-export type ChangeOp = 'set' | 'add' | 'remove';
-
 export interface Change {
   id: string;
   entityId: string;
   fieldId: string;
-  op: ChangeOp;
+  op: 'set' | 'add' | 'remove';
   /** for 'set': the value the field had when this change was recorded */
   from: Value | null;
   /** for 'set': new value (null = cleared). for add/remove: the value added/removed */
@@ -84,18 +78,11 @@ export interface TimelineEntry {
   date: GameDate;
   /** tie-breaker for entries on the same date (lower first) */
   order: number;
-  /** full summary text (kept in sync with `blocks`; used for search, excerpts and references) */
-  summary: string;
-  /**
-   * The summary as paragraph blocks. A block tagged with threads is a beat. Older entries
-   * without blocks are split on blank lines when read (see blocksOf).
-   */
-  blocks?: Block[];
+  /** the summary, as paragraphs. A paragraph tagged with threads is a beat (see entryText) */
+  blocks: Block[];
   changes: Change[];
   /** changes to threads: status, sides joining/leaving, side motivations */
-  threadChanges?: ThreadChange[];
-  /** entity ids detected in summary at last save */
-  refs: string[];
+  threadChanges: ThreadChange[];
   createdAt: number;
   updatedAt: number;
 }
@@ -109,8 +96,8 @@ export interface Block {
   threadIds: string[];
   /** whether the players know this (shown once tagged). Defaults: session known, event unknown */
   known: boolean;
-  /** entity ids named in this paragraph at last commit */
-  refs?: string[];
+  /** entity ids named in this paragraph when it was last committed */
+  refs: string[];
 }
 
 export const THREAD_STATUSES = ['Seeded', 'Simmering', 'Active', 'Climax', 'Resolved', 'Abandoned'] as const;
@@ -140,7 +127,7 @@ export type ThreadChange =
   | { id: string; threadId: string; op: 'addSide'; entityId: string; to: string }
   | { id: string; threadId: string; op: 'removeSide'; entityId: string };
 
-export interface CalendarMonth {
+interface CalendarMonth {
   name: string;
   days: number;
   /** festival/intercalary days that sit outside the normal week cycle are still counted as days */
@@ -172,20 +159,14 @@ export type Draft =
   | { id: string; kind: 'timeline'; isNew: boolean; data: TimelineEntry; updatedAt: number }
   | { id: string; kind: 'thread'; isNew: boolean; data: Thread; updatedAt: number };
 
-/** The summary of an entry as blocks; older entries are split on blank lines (deterministic ids). */
-export function blocksOf(entry: Pick<TimelineEntry, 'id' | 'summary' | 'blocks' | 'kind'>): Block[] {
-  if (entry.blocks?.length) return entry.blocks;
-  const parts = entry.summary.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
-  return (parts.length ? parts : ['']).map((text, i) => ({
-    id: `${entry.id}-p${i}`,
-    text,
-    threadIds: [],
-    known: entry.kind === 'session',
-  }));
+/** An entry's summary as one text: its paragraphs separated by blank lines. */
+export function entryText(entry: Pick<TimelineEntry, 'blocks'>): string {
+  return entry.blocks.map((b) => b.text.trim()).filter(Boolean).join('\n\n');
 }
 
-export function joinBlocks(blocks: Block[]): string {
-  return blocks.map((b) => b.text.trim()).filter(Boolean).join('\n\n');
+/** Entries named anywhere in a timeline entry's summary (its paragraphs' references). */
+export function entryRefs(entry: Pick<TimelineEntry, 'blocks'>): string[] {
+  return [...new Set(entry.blocks.flatMap((b) => b.refs))];
 }
 
 export function newId(): string {
@@ -196,4 +177,21 @@ export function sameValue(a: Value | null | undefined, b: Value | null | undefin
   if (!a || !b) return !a && !b;
   if (a.t !== b.t) return false;
   return a.t === 'ref' ? a.id === (b as { id: string }).id : a.v.trim().toLowerCase() === (b as { v: string }).v.trim().toLowerCase();
+}
+
+/** A field state as a list (multi fields), whatever shape it was stored in. */
+export function asList(s: FieldState | undefined): Value[] {
+  return !s ? [] : Array.isArray(s) ? s : [s];
+}
+
+/** A field state as one value (single fields), whatever shape it was stored in. */
+export function single(s: FieldState | undefined): Value | null {
+  return !s ? null : Array.isArray(s) ? (s[0] ?? null) : s;
+}
+
+/** Appends to the list stored under `key`, creating the list if needed. */
+export function pushTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
 }

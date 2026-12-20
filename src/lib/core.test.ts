@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { compareDates, formatDate, toOrdinal, weekdayOf } from './calendar';
 import { DEFAULT_CALENDAR as cal } from './calendar';
 import { defaultTypes, TYPE_IDS } from './defaults';
-import { connections, derive, descendants, presentAt, threadBefore, valueBefore } from './derive';
-import { migrateTypes } from './migrate';
+import { connections, derive, deriveBefore, descendants, presentAt } from './derive';
+import { migrate, type OldTimelineEntry } from './migrate';
 import { detectReferences } from './references';
 import { searchEntities } from './search';
-import { blocksOf, joinBlocks, type Block, type Change, type Entity, type GameDate, type Thread, type TimelineEntry, type Value } from './types';
+import { entryRefs, entryText, type Block, type Change, type Entity, type EntityType, type GameDate, type Thread, type TimelineEntry, type Value } from './types';
 
 const types = defaultTypes();
 let n = 0;
@@ -17,8 +17,10 @@ const ref = (id: string): Value => ({ t: 'ref', id });
 const txt = (v: string): Value => ({ t: 'text', v });
 function entry(id: string, date: GameDate, changes: Omit<Change, 'id'>[], order = 0): TimelineEntry {
   return {
-    id, kind: 'session', sessionName: id, date, order, summary: id, refs: [], createdAt: n++, updatedAt: 0,
+    id, kind: 'session', sessionName: id, date, order, createdAt: n++, updatedAt: 0,
+    blocks: [{ id: `${id}-p0`, text: id, threadIds: [], known: true, refs: [] }],
     changes: changes.map((c, i) => ({ ...c, id: `${id}-${i}` })),
+    threadChanges: [],
   };
 }
 const d = (year: number, month: number, day: number): GameDate => ({ year, month, day });
@@ -93,13 +95,14 @@ describe('derive', () => {
     expect(r.conflicts.size).toBe(0);
   });
 
-  it('valueBefore accounts for earlier changes in the same draft entry', () => {
+  it('deriveBefore accounts for earlier changes in the same draft entry', () => {
     const draft = entry('draft', d(1492, 5, 1), [
       { entityId: marty.id, fieldId: 'f-life', op: 'set', from: txt('Dead'), to: txt('Undead') },
       { entityId: marty.id, fieldId: 'f-life', op: 'set', from: null, to: null },
     ]);
-    expect(valueBefore(cal, types, entities, [], draft, 0, marty.id, 'f-life')).toEqual(txt('Dead'));
-    expect(valueBefore(cal, types, entities, [], draft, 1, marty.id, 'f-life')).toEqual(txt('Undead'));
+    const lifeBefore = (i: number) => deriveBefore(cal, types, entities, [], [], draft, 'change', i).current.get(marty.id)!['f-life'];
+    expect(lifeBefore(0)).toEqual(txt('Dead'));
+    expect(lifeBefore(1)).toEqual(txt('Undead'));
   });
 
   it('flags changes to deleted entries', () => {
@@ -188,6 +191,8 @@ describe('groups and carried items move together', () => {
   });
 });
 
+const migrateTypesFrom1 = (types: EntityType[], entities: Entity[] = []) => migrate({ types, entities, timeline: [], drafts: [] }, 1).types;
+
 describe('migration v1 -> v2', () => {
   it('converts single targets, adds pronouns, folds unused group/holder fields', () => {
     const v1 = defaultTypes().map((t) => ({
@@ -201,18 +206,18 @@ describe('migration v1 -> v2', () => {
       .find((t) => t.id === TYPE_IDS.character)!
       .fields.filter((f) => f.id !== 'f-pronouns')
       .concat([{ id: 'f-group', name: 'Group', kind: 'ref', tracked: true, multi: false, refTypeId: TYPE_IDS.group }]);
-    const out = migrateTypes(v1, [], [], 1);
+    const out = migrateTypesFrom1(v1 as EntityType[]);
     const ch = out.find((t) => t.id === TYPE_IDS.character)!;
     expect(ch.fields.some((f) => f.id === 'f-pronouns')).toBe(true);
     expect(ch.fields.some((f) => f.id === 'f-group')).toBe(false);
     expect(ch.fields.find((f) => f.id === 'f-location')!.refTypeIds).toEqual([TYPE_IDS.location, TYPE_IDS.group]);
-    expect(out.every((t) => t.fields.every((f) => f.refTypeId === undefined))).toBe(true);
+    expect(out.every((t) => t.fields.every((f) => !('refTypeId' in f)))).toBe(true);
   });
   it('keeps a field that already holds data', () => {
     const v1 = defaultTypes();
     v1[0].fields.push({ id: 'f-group', name: 'Group', kind: 'ref', tracked: true, multi: false, refTypeIds: [TYPE_IDS.group] });
     const used = ent('X', TYPE_IDS.character, { values: { 'f-group': ref('g') } });
-    expect(migrateTypes(v1, [used], [], 1)[0].fields.some((f) => f.id === 'f-group')).toBe(true);
+    expect(migrateTypesFrom1(v1, [used])[0].fields.some((f) => f.id === 'f-group')).toBe(true);
   });
 });
 
@@ -248,7 +253,7 @@ describe('threads and beats', () => {
   };
   const circle2: Thread = { id: 'th-c', title: 'The Iron Circle Rises', premise: '', status: 'Simmering', sides: [], createdAt: 0, updatedAt: 0 };
   const threads = [widower, circle2];
-  const blk = (id: string, text: string, threadIds: string[], known: boolean): Block => ({ id, text, threadIds, known });
+  const blk = (id: string, text: string, threadIds: string[], known: boolean): Block => ({ id, text, threadIds, known, refs: [] });
   const s1: TimelineEntry = {
     ...entry('s1', d(1492, 3, 3), []),
     blocks: [
@@ -316,17 +321,40 @@ describe('threads and beats', () => {
     expect(r.conflicts.get('x3')).toMatch(/deleted/);
   });
 
-  it('threadBefore gives the state just before a change in a draft', () => {
-    const t = threadBefore(cal, types, entities, [s1, ev], threads, s2, 1, 'th-w')!;
-    expect(t.sides.get(marty.id)).toBe('Leave town');
-    const t0 = threadBefore(cal, types, entities, [s1, ev], threads, s2, 0, 'th-w')!;
-    expect(t0.sides.get(marty.id)).toBe('Find his wife’s killer');
+  it('deriveBefore gives a thread just before a change in a draft', () => {
+    const before = (i: number) => deriveBefore(cal, types, entities, [s1, ev], threads, s2, 'threadChange', i).threads.get('th-w')!;
+    expect(before(1).sides.get(marty.id)).toBe('Leave town');
+    expect(before(0).sides.get(marty.id)).toBe('Find his wife’s killer');
+  });
+});
+
+describe('migration v2 -> v3 (summaries become paragraphs only)', () => {
+  const old = (extra: Partial<OldTimelineEntry>): OldTimelineEntry => ({
+    id: 'o', kind: 'event', sessionName: '', date: d(1492, 0, 1), order: 0, changes: [], createdAt: 0, updatedAt: 0, ...extra,
+  });
+  const up = (timeline: OldTimelineEntry[]) => migrate({ types, entities, timeline, drafts: [] }, 2).timeline;
+
+  it('splits an old summary on blank lines and keeps only the references that were saved', () => {
+    // Varric is named but was not saved as a reference (he was added later): no retroactive link.
+    const [e] = up([old({ summary: 'Marty arrives.\n\nVarric\nwatches.\n\n\nThornwall sleeps.', refs: [marty.id, town.id] })]);
+    expect(e.blocks.map((b) => b.text)).toEqual(['Marty arrives.', 'Varric\nwatches.', 'Thornwall sleeps.']);
+    expect(e.blocks[0]).toMatchObject({ id: 'o-p0', threadIds: [], known: false, refs: [marty.id] });
+    expect(e.blocks.map((b) => b.refs)).toEqual([[marty.id], [], [town.id]]);
+    expect(entryText(e)).toBe('Marty arrives.\n\nVarric\nwatches.\n\nThornwall sleeps.');
+    expect(e.threadChanges).toEqual([]);
+    expect('summary' in e || 'refs' in e).toBe(false);
   });
 
-  it('splits older summaries into blocks on blank lines', () => {
-    const old = { id: 'o', kind: 'event' as const, summary: 'One.\n\nTwo\nstill two.\n\n\nThree.' };
-    expect(blocksOf(old).map((b) => b.text)).toEqual(['One.', 'Two\nstill two.', 'Three.']);
-    expect(blocksOf(old)[0]).toMatchObject({ id: 'o-p0', threadIds: [], known: false });
-    expect(joinBlocks(blocksOf(old))).toBe('One.\n\nTwo\nstill two.\n\nThree.');
+  it('keeps a saved reference whose name no longer appears (renamed since)', () => {
+    const [e] = up([old({ summary: 'Old Name was here.', refs: [greymarch.id] })]);
+    expect(entryRefs(e)).toEqual([greymarch.id]);
+  });
+
+  it('keeps paragraphs that already have references, and upgrades drafts too', () => {
+    const blocks = [{ id: 'b', text: 'Marty and Varric.', threadIds: ['t'], known: true, refs: [marty.id] }];
+    const entry = old({ summary: 'Marty and Varric.', refs: [marty.id, varric.id], blocks });
+    const out = migrate({ types, entities, timeline: [entry], drafts: [{ id: 'o', kind: 'timeline', isNew: false, data: entry as TimelineEntry, updatedAt: 0 }] }, 2);
+    expect(out.timeline[0].blocks[0].refs).toEqual([marty.id, varric.id]);
+    expect(out.drafts[0].kind === 'timeline' && 'summary' in out.drafts[0].data).toBe(false);
   });
 });

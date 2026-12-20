@@ -7,7 +7,7 @@ import { useCampaign } from '../store';
 import { TypeTag } from './common';
 
 /** Short line of key current facts shown under a search result. */
-export function useKeyFacts() {
+function useKeyFacts() {
   const c = useCampaign();
   return (e: Entity): string => {
     const type = c.typeById.get(e.typeId);

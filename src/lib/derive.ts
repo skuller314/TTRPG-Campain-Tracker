@@ -15,7 +15,7 @@ import type {
   TimelineEntry,
   Value,
 } from './types';
-import { blocksOf, sameValue } from './types';
+import { asList, pushTo, sameValue, single } from './types';
 
 export interface ThreadEvent {
   entry: TimelineEntry;
@@ -23,7 +23,7 @@ export interface ThreadEvent {
   conflict: string | null;
 }
 
-export interface Beat {
+interface Beat {
   entry: TimelineEntry;
   block: Block;
 }
@@ -90,15 +90,14 @@ export interface Derived {
   threads: Map<string, ThreadState>;
 }
 
-export interface StopAt {
+/** Stop the replay just before one change of one entry (its entity changes come before its thread changes). */
+interface StopAt {
   entryId: string;
-  /** apply this entry's changes with index < changeIndex, then stop */
-  changeIndex: number;
-  /** if set: apply all of this entry's entity changes and thread changes with index < this, then stop */
-  threadChangeIndex?: number;
+  before: 'change' | 'threadChange';
+  index: number;
 }
 
-export interface DeriveOptions {
+interface DeriveOptions {
   stop?: StopAt;
   /** only apply entries dated on or before this day */
   cutoff?: GameDate | null;
@@ -111,24 +110,10 @@ export function sortTimeline(cal: CalendarConfig, entries: TimelineEntry[]): Tim
   );
 }
 
-export function fieldIndex(types: EntityType[]): Map<string, Map<string, FieldDef>> {
-  const m = new Map<string, Map<string, FieldDef>>();
-  for (const t of types) m.set(t.id, new Map(t.fields.map((f) => [f.id, f])));
-  return m;
-}
 
 /** The field of a type that says where its entries are. */
 export function locationField(type: EntityType | undefined): FieldDef | undefined {
   return type?.fields.find((f) => f.isLocation && f.kind === 'ref' && f.tracked && !f.multi);
-}
-
-function asList(s: FieldState): Value[] {
-  if (!s) return [];
-  return Array.isArray(s) ? s : [s];
-}
-
-function single(s: FieldState | undefined): Value | null {
-  return !s ? null : Array.isArray(s) ? (s[0] ?? null) : s;
 }
 
 function baseline(entity: Entity, type: EntityType | undefined): Record<string, FieldState> {
@@ -142,7 +127,7 @@ function baseline(entity: Entity, type: EntityType | undefined): Record<string, 
 }
 
 /** Applies one change to a state record, returning a conflict message (or null). */
-export function applyChange(
+function applyChange(
   state: Record<string, FieldState>,
   change: Change,
   field: FieldDef | undefined,
@@ -185,20 +170,20 @@ export function applyChange(
   return conflict;
 }
 
-export function describeValue(v: Value | null | undefined, entities: Map<string, Entity>): string {
+function describeValue(v: Value | null | undefined, entities: Map<string, Entity>): string {
   if (!v) return '(none)';
   if (v.t === 'ref') return entities.get(v.id)?.name ?? '(deleted entry)';
   return v.v || '(blank)';
 }
 
 export function describeState(s: FieldState | undefined, entities: Map<string, Entity>): string {
-  const list = asList(s ?? null);
+  const list = asList(s);
   if (!list.length) return '(none)';
   return list.map((v) => describeValue(v, entities)).join(', ');
 }
 
 /** Context needed to follow location chains. */
-export interface WhereCtx {
+interface WhereCtx {
   entityById: Map<string, Entity>;
   typeById: Map<string, EntityType>;
   current: Map<string, Record<string, FieldState>>;
@@ -252,7 +237,7 @@ export function derive(
     });
   }
   const typeById = new Map(types.map((t) => [t.id, t]));
-  const fields = fieldIndex(types);
+  const fields = new Map(types.map((t) => [t.id, new Map(t.fields.map((f) => [f.id, f]))]));
   const entityById = new Map(entities.map((e) => [e.id, e]));
   const describe = (v: Value | null) => describeValue(v, entityById);
 
@@ -284,7 +269,7 @@ export function derive(
     const directlyMoved = new Set<string>();
     const stoppingHere = stop && stop.entryId === entry.id;
     for (let i = 0; i < entry.changes.length; i++) {
-      if (stoppingHere && stop.threadChangeIndex === undefined && i >= stop.changeIndex) break outer;
+      if (stoppingHere && stop.before === 'change' && i >= stop.index) break outer;
       const change = entry.changes[i];
       const entity = entityById.get(change.entityId);
       let conflict: string | null;
@@ -307,9 +292,7 @@ export function derive(
         }
       }
       if (conflict) flag(entry, change, conflict);
-      const key = `${change.entityId}:${change.fieldId}`;
-      if (!history.has(key)) history.set(key, []);
-      history.get(key)!.push({ entry, change, before, after, conflict });
+      pushTo(history, `${change.entityId}:${change.fieldId}`, { entry, change, before, after, conflict });
     }
     if (movedSomething) {
       // Anything whose resolved place changed moved, either itself or because its carrier did.
@@ -317,13 +300,12 @@ export function derive(
         const w = resolveWhere(ctx, e.id);
         if (!sameWhere(where.get(e.id), w)) {
           where.set(e.id, w);
-          if (!whereHistory.has(e.id)) whereHistory.set(e.id, []);
-          whereHistory.get(e.id)!.push({ entry, where: w, direct: directlyMoved.has(e.id) });
+          pushTo(whereHistory, e.id, { entry, where: w, direct: directlyMoved.has(e.id) });
         }
       }
     }
     // Thread beats and changes.
-    for (const block of blocksOf(entry)) {
+    for (const block of entry.blocks) {
       for (const tid of block.threadIds) {
         const ts = threadStates.get(tid);
         if (ts) {
@@ -332,10 +314,9 @@ export function derive(
         }
       }
     }
-    const tchanges = entry.threadChanges ?? [];
-    for (let i = 0; i < tchanges.length; i++) {
-      if (stoppingHere && (stop.threadChangeIndex === undefined || i >= stop.threadChangeIndex)) break outer;
-      const change = tchanges[i];
+    for (let i = 0; i < entry.threadChanges.length; i++) {
+      if (stoppingHere && (stop.before === 'change' || i >= stop.index)) break outer;
+      const change = entry.threadChanges[i];
       const ts = threadStates.get(change.threadId);
       const conflict = ts ? applyThreadChange(ts, change, describe) : 'The thread this change refers to was deleted.';
       if (conflict) flag(entry, change, conflict);
@@ -353,8 +334,7 @@ export function derive(
     if (v?.t !== 'ref') continue;
     const target = entityById.get(v.id);
     if (!target || typeById.get(target.typeId)?.hierarchical) continue;
-    if (!withThem.has(v.id)) withThem.set(v.id, []);
-    withThem.get(v.id)!.push(e.id);
+    pushTo(withThem, v.id, e.id);
   }
 
   return { sorted, included, current, history, conflicts, conflictCount, where, whereStart, whereHistory, withThem, threads: threadStates };
@@ -365,7 +345,7 @@ function sameText(a: string | null | undefined, b: string | null | undefined): b
 }
 
 /** Applies a thread change, returning a conflict message (or null). */
-export function applyThreadChange(
+function applyThreadChange(
   ts: ThreadState,
   change: ThreadChange,
   describe: (v: Value | null) => string,
@@ -400,39 +380,22 @@ export function applyThreadChange(
   }
 }
 
-/** The value a field has just before change `changeIndex` of `draft` (draft replaces any saved copy). */
-export function valueBefore(
-  cal: CalendarConfig,
-  types: EntityType[],
-  entities: Entity[],
-  timeline: TimelineEntry[],
-  draft: TimelineEntry,
-  changeIndex: number,
-  entityId: string,
-  fieldId: string,
-): FieldState {
-  const others = timeline.filter((t) => t.id !== draft.id);
-  const d = derive(cal, types, entities, [...others, draft], { stop: { entryId: draft.id, changeIndex } });
-  return d.current.get(entityId)?.[fieldId] ?? null;
-}
-
-/** A thread's state just before thread change `threadChangeIndex` of `draft`. */
-export function threadBefore(
+/**
+ * The story just before one change of `draft` (the draft replaces any saved copy of itself),
+ * given everything earlier in the timeline and earlier changes in the same entry.
+ */
+export function deriveBefore(
   cal: CalendarConfig,
   types: EntityType[],
   entities: Entity[],
   timeline: TimelineEntry[],
   threads: Thread[],
   draft: TimelineEntry,
-  threadChangeIndex: number,
-  threadId: string,
-): ThreadState | undefined {
+  before: StopAt['before'],
+  index: number,
+): Derived {
   const others = timeline.filter((t) => t.id !== draft.id);
-  const d = derive(cal, types, entities, [...others, draft], {
-    threads,
-    stop: { entryId: draft.id, changeIndex: Infinity, threadChangeIndex },
-  });
-  return d.threads.get(threadId);
+  return derive(cal, types, entities, [...others, draft], { threads, stop: { entryId: draft.id, before, index } });
 }
 
 export interface Connection {
@@ -459,10 +422,8 @@ export function connections(
     for (const f of type.fields) {
       if (f.kind !== 'ref' || f.isLocation) continue;
       const state = f.tracked ? current.get(e.id)?.[f.id] : e.values[f.id];
-      for (const v of asList(state ?? null)) {
-        if (v.t !== 'ref') continue;
-        if (!out.has(v.id)) out.set(v.id, []);
-        out.get(v.id)!.push({ entity: e, field: f, targetId: v.id });
+      for (const v of asList(state)) {
+        if (v.t === 'ref') pushTo(out, v.id, { entity: e, field: f, targetId: v.id });
       }
     }
   }
@@ -473,9 +434,7 @@ export function connections(
 export function descendants(entities: Entity[], rootId: string): Set<string> {
   const children = new Map<string, string[]>();
   for (const e of entities) {
-    if (!e.parentId) continue;
-    if (!children.has(e.parentId)) children.set(e.parentId, []);
-    children.get(e.parentId)!.push(e.id);
+    if (e.parentId) pushTo(children, e.parentId, e.id);
   }
   const seen = new Set<string>();
   const stack = [...(children.get(rootId) ?? [])];
@@ -488,7 +447,7 @@ export function descendants(entities: Entity[], rootId: string): Set<string> {
   return seen;
 }
 
-export interface Presence {
+interface Presence {
   entity: Entity;
   where: Whereabouts;
 }

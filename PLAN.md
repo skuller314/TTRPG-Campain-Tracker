@@ -24,7 +24,8 @@ Players never see it, so there is no secret/GM-only layer.
 - **Entries**: name, type, aliases, prose, static values, baseline tracked values,
   optional parent (for hierarchical types like Location), stored references.
 - **Timeline entries**: kind (Session | Event), optional session name, required
-  in-world date, required summary, ordered list of changes, manual order within a day.
+  in-world date, required summary (stored only as paragraph blocks, each with its own
+  references), ordered list of changes and thread changes, manual order within a day.
 - **Changes**: entry + field + op.
   - single fields: `set` with recorded `from` and `to`;
   - multi fields: `add` / `remove` a value.
@@ -61,8 +62,8 @@ Players never see it, so there is no secret/GM-only layer.
 - Pronouns on characters. Chip removal only via its ×. Data migration v1 → v2.
 
 ## v1.2 Threads (story layer)
-- Timeline summaries are stored as paragraph **blocks** with stable ids (older entries split on
-  blank lines when read). A block tagged with threads is a **beat**; `known` is a single label on
+- Timeline summaries are stored as paragraph **blocks** with stable ids (since data v3 the only
+  copy of the text; older entries were split on blank lines by the upgrade). A block tagged with threads is a **beat**; `known` is a single label on
   the block, defaulting to known for sessions and unknown for events. No dated discovery.
 - **Threads** (own table): title, premise, starting status, starting sides (entry + motivation).
 - **Thread changes** in timeline entries: status, add/remove side, side motivation — replayed with
@@ -89,6 +90,13 @@ Players never see it, so there is no secret/GM-only layer.
 ## Verification
 - Unit tests (vitest): derivation as-of, conflicts, reference detector, calendar math.
 - Browser walkthrough with Playwright of a backdated-conflict scenario.
+
+## Cleanup before v1.3 (data v3)
+- Summaries and references are stored once, as paragraphs. The upgrade (on startup and on import)
+  splits old summaries and keeps only the references that were saved: nothing is linked
+  retroactively; a saved reference no paragraph names any more stays on the first paragraph.
+- The three editors share one close step (commit / discard / delete + remove the draft) and one
+  row of buttons. One replay function gives the state just before any change in a draft.
 
 ## Proposed v1.3: Maps and dungeons (not built yet; decisions settled)
 

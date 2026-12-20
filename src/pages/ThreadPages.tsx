@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BeatThreadChips,
+  Chip,
   ConflictBadge,
   DateText,
+  DraftBanner,
+  EditorActions,
   EntityLink,
   EntryTitle,
   KnownMark,
@@ -13,11 +16,10 @@ import {
 } from '../components/common';
 import { db } from '../lib/db';
 import type { ThreadEvent, ThreadState } from '../lib/derive';
-import { blocksOf, newId, THREAD_STATUSES, type Block, type Thread, type TimelineEntry } from '../lib/types';
-import { href, navigate } from '../router';
+import { newId, THREAD_STATUSES, type Block, type Thread, type TimelineEntry } from '../lib/types';
+import { href } from '../router';
 import { useCampaign } from '../store';
 import { useAutosaveDraft } from '../useDraft';
-import { DraftBanner } from './EntityPage';
 
 /** One line describing a status/side change. */
 export function ThreadEventText({ ev, showThread }: { ev: ThreadEvent; showThread?: boolean }) {
@@ -226,7 +228,7 @@ export function ThreadPage({ id, beatId }: { id: string; beatId?: string }) {
 
   // Involved: names in its beats (only known beats in the players' view) and its sides.
   const involved = new Set<string>();
-  for (const b of ts.beats) if (!playersView || b.block.known) for (const r of b.block.refs ?? []) involved.add(r);
+  for (const b of ts.beats) if (!playersView || b.block.known) for (const r of b.block.refs) involved.add(r);
   const sideIds = [...ts.sides.keys()];
   for (const s of sideIds) involved.delete(s);
   const involvedList = [...involved]
@@ -397,39 +399,31 @@ export function ThreadEditor({ id }: { id?: string }) {
   const onFirstSave = useCallback(() => {
     if (!existing) history.replaceState(null, '', `#/thread/${draft.id}/edit`);
   }, [existing, draft.id]);
-  const { finish } = useAutosaveDraft('thread', draft, existing, isBlankThread, onFirstSave);
+  const { close } = useAutosaveDraft('thread', draft, existing, isBlankThread, onFirstSave);
   const sideIds = useMemo(() => new Set(draft.sides.map((s) => s.entityId)), [draft.sides]);
 
   if (id && !existing && !saved) return <div className="page"><p>That thread or draft doesn’t exist.</p></div>;
 
   const commit = async () => {
     if (!draft.title.trim()) return setError('Give the thread a title.');
-    finish();
-    await db.transaction('rw', db.threads, db.drafts, async () => {
-      await db.threads.put({ ...draft, title: draft.title.trim(), sides: draft.sides.filter((s) => s.entityId), updatedAt: Date.now() });
-      await db.drafts.delete(draft.id);
-    });
-    navigate(`/thread/${draft.id}`);
+    await close(`/thread/${draft.id}`, () =>
+      db.threads.put({ ...draft, title: draft.title.trim(), sides: draft.sides.filter((s) => s.entityId), updatedAt: Date.now() }),
+    );
   };
   const discard = async () => {
     if (!confirm(existing ? 'Discard your unsaved edits?' : 'Discard this new thread?')) return;
-    finish();
-    await db.drafts.delete(draft.id);
-    navigate(existing ? `/thread/${existing.id}` : '/threads');
+    await close(existing ? `/thread/${existing.id}` : '/threads');
   };
   const remove = async () => {
     if (!existing) return;
-    const tagged = c.timeline.filter((t) => blocksOf(t).some((b) => b.threadIds.includes(existing.id)));
+    const tagged = c.timeline.filter((t) => t.blocks.some((b) => b.threadIds.includes(existing.id)));
     if (!confirm(`Delete the thread “${existing.title}”?${tagged.length ? ` Its tag is removed from paragraphs in ${tagged.length} timeline entr${tagged.length === 1 ? 'y' : 'ies'} (the text stays).` : ''}`)) return;
-    finish();
-    await db.transaction('rw', db.threads, db.drafts, db.timeline, async () => {
+    await close('/threads', async () => {
       for (const t of tagged) {
-        await db.timeline.put({ ...t, blocks: blocksOf(t).map((b) => ({ ...b, threadIds: b.threadIds.filter((x) => x !== existing.id) })) });
+        await db.timeline.put({ ...t, blocks: t.blocks.map((b) => ({ ...b, threadIds: b.threadIds.filter((x) => x !== existing.id) })) });
       }
       await db.threads.delete(existing.id);
-      await db.drafts.delete(existing.id);
     });
-    navigate('/threads');
   };
 
   return (
@@ -473,16 +467,9 @@ export function ThreadEditor({ id }: { id?: string }) {
         </p>
         {draft.sides.map((s, i) => (
           <div key={s.entityId || i} className="side-row">
-            <span className="chip">
+            <Chip label="Remove side" onRemove={() => setDraft({ ...draft, sides: draft.sides.filter((_, j) => j !== i) })}>
               <EntityLink id={s.entityId} />
-              <button
-                className="chip-x"
-                aria-label="Remove side"
-                onClick={() => setDraft({ ...draft, sides: draft.sides.filter((_, j) => j !== i) })}
-              >
-                ×
-              </button>
-            </span>
+            </Chip>
             <input
               className="grow"
               placeholder="What they want in this thread…"
@@ -497,22 +484,13 @@ export function ThreadEditor({ id }: { id?: string }) {
           onPick={(v) => v.t === 'ref' && setDraft({ ...draft, sides: [...draft.sides, { entityId: v.id, motivation: '' }] })}
         />
       </fieldset>
-      <div className="actions">
-        <button className="btn primary" onClick={commit}>
-          Commit
-        </button>
-        <a className="btn" href={existing ? href.thread(existing.id) : href.drafts()}>
-          Keep as draft &amp; close
-        </a>
-        <button className="btn" onClick={discard}>
-          Discard draft
-        </button>
-        {existing && (
-          <button className="btn danger right" onClick={remove}>
-            Delete thread
-          </button>
-        )}
-      </div>
+      <EditorActions
+        onCommit={commit}
+        closeHref={existing ? href.thread(existing.id) : href.drafts()}
+        onDiscard={discard}
+        onDelete={existing && remove}
+        deleteLabel="Delete thread"
+      />
     </div>
   );
 }
