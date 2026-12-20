@@ -89,3 +89,74 @@ Players never see it, so there is no secret/GM-only layer.
 ## Verification
 - Unit tests (vitest): derivation as-of, conflicts, reference detector, calendar math.
 - Browser walkthrough with Playwright of a backdated-conflict scenario.
+
+## Proposed v1.3: Maps and dungeons (not built yet)
+
+### Goal
+Navigate the wiki visually from uploaded maps, and run a dungeon from its own map with keyed
+rooms (A, B, C… / 1, 2, 3…) whose text opens with a click. One feature: a dungeon is just a
+Location whose map has keyed rooms.
+
+### Scope for this version
+- Upload map images (no drawing tools). Pan and zoom.
+- **Entry pins**: link a spot on the map to a wiki entry (usually a Location). The pin shows the
+  entry's name and stays readable at any zoom.
+- **Keyed rooms**: a label (A, 3, …), an optional title and free text, stored *inside the map*.
+  Rooms are not wiki entries: never searchable, never auto-linked to, never in lists.
+- **Running a dungeon**: open the map, click a key, read its text in a side panel; a key list
+  beside the map jumps between rooms. No room state (explored, looted…) is tracked.
+- Room text **links outward**: names of wiki entries in it become clickable (detected when the
+  map is committed, like other prose). The rooms roll up into their location, so a faction named
+  in room C lists *the dungeon* under "Referenced by", never the room.
+- Out of scope now, designed for later: showing who was where on a map in the date view.
+
+### Data model
+- New `maps` table. `MapDoc { id, locationId, name, imageId, width, height, pins[], refs[] }`.
+  A location can own several maps (e.g. dungeon levels); the first is its main map.
+- New `images` table holding the uploaded image as a Blob (kept out of the map record so lists
+  load fast).
+- Pins live on the map, not on the location, so one place can appear on several maps
+  (a tavern on both the city map and the district map).
+  - `{ id, kind: 'entry', x, y, entityId }`
+  - `{ id, kind: 'key', x, y, label, title, text, refs[] }`
+  - `x, y` are fractions of the image (0–1), so pins survive resizing and different screens.
+- `MapDoc.refs` = union of the keyed rooms' refs, used for the dungeon's "Referenced by" roll-up.
+
+### Screens
+- **Location page**: a Map card with a thumbnail of each map, plus "+ Add map" (upload).
+- **Map view** (`#/map/:id`):
+  - Drag to pan, wheel / pinch / +− buttons to zoom, "fit" to reset.
+  - Pin labels are counter-scaled so they keep a constant size on screen.
+  - Clicking an entry pin opens a small card with the name, type and key facts, plus
+    **Open page** and, if that place has its own map, **Open map** (drill down). Breadcrumb up
+    to the parent location's map.
+  - Clicking a key opens its text in the side panel, with entry names as links.
+  - The key list (sorted A→Z / 1→n) sits beside the map; clicking one centres and opens it.
+- **Map editor** (same screen, Edit mode): click to drop a pin, then choose *entry* (search) or
+  *key* (label auto-increments: A, B, C… or 1, 2, 3… following the last one). Drag pins to move,
+  × to delete. Uses the same autosaved draft model as everything else; Commit recomputes refs.
+- The date view (read-only) can still open and browse maps; editing is blocked.
+
+### Storage and backup
+- Images can be large. On upload, offer to downscale anything over ~4000 px on its long side
+  (keeps quality for zooming, cuts size a lot). Warn about very large files.
+- JSON export embeds images as base64, so backups grow with maps. If that gets unwieldy, a later
+  option is exporting a .zip (JSON + image files).
+
+### Build order
+1. Tables, image upload, Map card on location pages, map view with pan/zoom.
+2. Entry pins: editor (place / move / delete), drafts, click card, drill-down and breadcrumb.
+3. Keyed rooms: editor, side panel and key list, inline links in room text, Referenced-by roll-up.
+4. Export/import with images, downscale-on-upload, tests and a browser walkthrough.
+
+### Later (not in this version)
+- Date-view layer: show the party or any NPC on maps at a chosen date, placed at their resolved
+  location's pin (or the nearest ancestor location that has a pin). Possible because pins point
+  at real entries and whereabouts are already derived.
+
+### Open questions
+1. Clicking an entry pin for a place that has its own map: show the small card with both
+   choices (proposed), or jump straight into its map?
+2. Several maps per location (dungeon levels, before/after a siege), or exactly one?
+3. Downscale large uploads automatically, ask each time, or never?
+4. Entry pins: any wiki entry (e.g. a monster lair as a character), or Locations only?
