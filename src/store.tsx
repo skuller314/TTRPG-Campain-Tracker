@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { db } from './lib/db';
 import { connections, derive, type Connection, type Derived } from './lib/derive';
-import { entryRefs, type Draft, type Entity, type EntityType, type FieldDef, type GameDate, type Settings, type Thread, type TimelineEntry } from './lib/types';
+import { entryRefs, mapRefs, type Draft, type Entity, type EntityType, type FieldDef, type GameDate, type MapDoc, type Settings, type Thread, type TimelineEntry } from './lib/types';
 
 export interface Campaign {
   settings: Settings;
@@ -19,10 +19,12 @@ export interface Campaign {
   /** committed threads */
   threads: Thread[];
   threadById: Map<string, Thread>;
+  /** locationId -> its map (pins only; images are loaded where shown) */
+  mapByLocation: Map<string, MapDoc>;
   /** state as of `asOf` (or the whole timeline when viewing "now") */
   derived: Derived;
   conns: Map<string, Connection[]>;
-  /** referencedBy[id] = wiki entries and timeline entries whose saved prose names `id` */
+  /** referencedBy[id] = wiki entries and timeline entries whose saved text names `id` (a map's rooms count as its location) */
   referencedBy: Map<string, { entities: Entity[]; timeline: TimelineEntry[] }>;
   field(typeId: string, fieldId: string): FieldDef | undefined;
   /** when set, the whole app shows the story as of the end of this day and is read-only */
@@ -41,6 +43,7 @@ export function CampaignProvider({ children }: { children: ReactNode }) {
   const timeline = useLiveQuery(() => db.timeline.toArray());
   const drafts = useLiveQuery(() => db.drafts.orderBy('updatedAt').reverse().toArray());
   const threads = useLiveQuery(() => db.threads.toArray());
+  const maps = useLiveQuery(() => db.maps.toArray());
   const [asOf, setAsOf] = useState<GameDate | null>(() => {
     try {
       return JSON.parse(sessionStorage.getItem(AS_OF_KEY) ?? 'null');
@@ -54,7 +57,7 @@ export function CampaignProvider({ children }: { children: ReactNode }) {
   }, [asOf]);
 
   const value = useMemo<Campaign | null>(() => {
-    if (!settings || !types || !entities || !timeline || !drafts || !threads) return null;
+    if (!settings || !types || !entities || !timeline || !drafts || !threads || !maps) return null;
     const typeById = new Map(types.map((t) => [t.id, t]));
     const entityById = new Map(entities.map((e) => [e.id, e]));
     const timelineById = new Map(timeline.map((t) => [t.id, t]));
@@ -65,7 +68,12 @@ export function CampaignProvider({ children }: { children: ReactNode }) {
       if (!referencedBy.has(id)) referencedBy.set(id, { entities: [], timeline: [] });
       return referencedBy.get(id)!;
     };
-    for (const e of entities) for (const r of e.refs) slot(r).entities.push(e);
+    const mapByLocation = new Map(maps.map((m) => [m.locationId, m]));
+    for (const e of entities) {
+      const map = mapByLocation.get(e.id);
+      const named = new Set([...e.refs, ...(map ? mapRefs(map) : [])]);
+      for (const r of named) if (r !== e.id) slot(r).entities.push(e);
+    }
     for (const t of derived.sorted) for (const r of entryRefs(t)) slot(r).timeline.push(t);
     return {
       settings,
@@ -79,6 +87,7 @@ export function CampaignProvider({ children }: { children: ReactNode }) {
       draftById: new Map(drafts.map((d) => [d.id, d])),
       threads,
       threadById: new Map(threads.map((t) => [t.id, t])),
+      mapByLocation,
       derived,
       conns,
       referencedBy,
@@ -87,7 +96,7 @@ export function CampaignProvider({ children }: { children: ReactNode }) {
       setAsOf,
       readOnly: !!asOf,
     };
-  }, [settings, types, entities, timeline, drafts, threads, asOf]);
+  }, [settings, types, entities, timeline, drafts, threads, maps, asOf]);
 
   if (!value) return <div className="loading">Loading campaign…</div>;
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

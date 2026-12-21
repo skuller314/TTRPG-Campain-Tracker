@@ -98,7 +98,7 @@ Players never see it, so there is no secret/GM-only layer.
 - The three editors share one close step (commit / discard / delete + remove the draft) and one
   row of buttons. One replay function gives the state just before any change in a draft.
 
-## Proposed v1.3: Maps and dungeons (not built yet; decisions settled)
+## v1.3: Maps and dungeons (built)
 
 ### Goal
 Navigate the wiki visually from uploaded maps, and run a dungeon from its own map with keyed
@@ -129,25 +129,26 @@ Location whose map has keyed rooms.
 - Out of scope now, designed for later: showing who was where on a map in the date view.
 
 ### Data model
-- New `maps` table: `MapDoc { id, locationId (unique), imageId, width, height, pins[], refs[] }`.
-- New `images` table: the uploaded file as a Blob, byte-for-byte, with its original file name and
-  type.
+- New `maps` table: `MapDoc { id, locationId (unique), pins[] }`. Its own id, so a location's wiki
+  draft and its map draft never share a draft id.
+- New `images` table (id = the map's id): the uploaded file as a Blob, byte-for-byte, with its
+  original name, type, width and height. Replacing the image keeps the pins.
 - Pins live on the map, so one place can appear on several maps (a tavern on both the city map
   and the district map).
   - `{ id, kind: 'place', x, y, entityId }`: entityId must be a Location.
   - `{ id, kind: 'key', x, y, label, title, text, refs[] }`
   - `x, y` are fractions of the image (0–1).
-- `MapDoc.refs` = union of the rooms' refs, used for the "Referenced by" roll-up.
+- The rooms' refs are unioned when needed (not stored) for the "Referenced by" roll-up.
 
 ### Screens
 - **Location page**: a Map card with a thumbnail and "Open map", or "+ Add map" (upload). Also
   "Replace image" (pins stay where they are) and "Remove map".
-- **Map view** (`#/map/:locationId`):
+- **Map view** (`#/map/:locationId`, editor at `#/map/:locationId/edit`):
   - Drag to pan, wheel / pinch / +− buttons to zoom, "Fit" to reset. Labels keep their size on
     screen.
   - Clicking a location pin opens its page. Clicking a key opens its text in the side panel,
     with entry names as links. Breadcrumb up to the parent location's map.
-- **Edit mode** (same screen): click to drop a pin, then choose *place* (Location search) or *key*
+- **Editor**: click to drop a pin, then choose *key* or *place* (Location search)
   (label auto-increments: A, B, C… or 1, 2, 3… following the last one). Drag pins to move, × to
   delete. Uses the same autosaved drafts as everything else; Commit recomputes refs.
 - The date view (read-only) can still browse maps; editing is blocked.
@@ -157,8 +158,8 @@ Location whose map has keyed rooms.
 - On first map upload, the app asks the browser to keep the site's storage persistent, so it
   isn't cleared when the disk fills up. (Browsers may say no; the app shows which it was.)
 - **Export** produces `campaign-YYYY-MM-DD.zip`: `campaign.json` plus `images/<id>.<ext>`, the
-  original files. Uses a small zip library (fflate), which stores images without recompressing
-  them.
+  original files. Uses a small zip library (fflate); images are stored, not recompressed.
+  Export format version 5.
 - **Import** accepts the new .zip and the older plain .json backups, which have no maps.
 - With maps, exports matter more: they are the only backup outside the browser.
 

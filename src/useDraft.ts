@@ -2,7 +2,7 @@
 // when the editor closes (e.g. clicking a link), and when the tab is hidden or closed.
 import { useCallback, useEffect, useRef } from 'react';
 import { db } from './lib/db';
-import type { Draft, Entity, Thread, TimelineEntry } from './lib/types';
+import type { Draft, Entity, MapDoc, Thread, TimelineEntry } from './lib/types';
 import { navigate } from './router';
 
 /** JSON with sorted keys, so key order never makes two equal objects look different. */
@@ -18,9 +18,9 @@ function sameContent<T extends { updatedAt: number }>(a: T, b: T): boolean {
   return stable({ ...a, updatedAt: 0 }) === stable({ ...b, updatedAt: 0 });
 }
 
-type Kind<T> = T extends Entity ? 'entity' : T extends Thread ? 'thread' : 'timeline';
+type Kind<T> = T extends Entity ? 'entity' : T extends Thread ? 'thread' : T extends MapDoc ? 'map' : 'timeline';
 
-export function useAutosaveDraft<T extends Entity | TimelineEntry | Thread>(
+export function useAutosaveDraft<T extends Entity | TimelineEntry | Thread | MapDoc>(
   kind: Kind<T>,
   data: T,
   committed: T | undefined,

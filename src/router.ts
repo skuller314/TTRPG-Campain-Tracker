@@ -51,4 +51,6 @@ export const href = {
   thread: (id: string, beatId?: string) => `#/thread/${id}${beatId ? `?beat=${beatId}` : ''}`,
   editThread: (id: string) => `#/thread/${id}/edit`,
   newThread: () => '#/threads/new',
+  map: (locationId: string) => `#/map/${locationId}`,
+  editMap: (locationId: string) => `#/map/${locationId}/edit`,
 };

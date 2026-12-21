@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { db, exportAll, importAll } from '../lib/db';
+import { useEffect, useRef, useState } from 'react';
+import { db, exportBackup, importBackup } from '../lib/db';
 import { newId, type CalendarConfig, type EntityType, type FieldDef } from '../lib/types';
 import { useCampaign } from '../store';
 
@@ -260,22 +260,23 @@ function DataSection() {
   const c = useCampaign();
   const fileRef = useRef<HTMLInputElement>(null);
   const [msg, setMsg] = useState('');
+  const [persisted, setPersisted] = useState(false);
+  useEffect(() => void navigator.storage?.persisted?.().then(setPersisted), []);
 
   const doExport = async () => {
-    const data = await exportAll();
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const bytes = await exportBackup();
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
+    a.href = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' }));
     const safe = c.settings.campaignName.replace(/[^\w-]+/g, '_') || 'campaign';
-    a.download = `${safe}-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `${safe}-${new Date().toISOString().slice(0, 10)}.zip`;
     a.click();
     URL.revokeObjectURL(a.href);
   };
   const doImport = async (file: File) => {
     try {
-      const data = JSON.parse(await file.text());
+      const bytes = new Uint8Array(await file.arrayBuffer());
       if (!confirm('Importing REPLACES everything currently in the tracker. Export a backup first if unsure. Continue?')) return;
-      await importAll(data);
+      await importBackup(bytes);
       setMsg(`Imported ${file.name}.`);
     } catch (e) {
       setMsg(`Import failed: ${(e as Error).message}`);
@@ -286,20 +287,26 @@ function DataSection() {
     <section className="card">
       <h2>Data</h2>
       <p className="muted small">
-        Everything is stored in this browser on this device. Export regularly as a backup. Clearing browser data for
-        this site would erase it.
+        Everything is stored in this browser on this device. Export regularly as a backup: a .zip with your campaign
+        and the original map images. Clearing browser data for this site would erase it.
+      </p>
+      <p className="muted small">
+        Storage:{' '}
+        {persisted
+          ? 'kept permanently (the browser won’t clear it to free space).'
+          : 'the browser may clear it if the disk runs low on space. The app asks to keep it when you add a map.'}
       </p>
       <div className="actions">
         <button className="btn primary" onClick={doExport}>
-          Export JSON
+          Export backup (.zip)
         </button>
         <button className="btn" onClick={() => fileRef.current?.click()}>
-          Import JSON…
+          Import backup…
         </button>
         <input
           ref={fileRef}
           type="file"
-          accept="application/json,.json"
+          accept=".zip,.json,application/zip,application/json"
           hidden
           onChange={(e) => {
             const f = e.target.files?.[0];

@@ -7,6 +7,7 @@ import { newId, type Entity, type FieldState } from '../lib/types';
 import { href } from '../router';
 import { useCampaign } from '../store';
 import { useAutosaveDraft } from '../useDraft';
+import { deleteMap } from './MapPages';
 
 function isBlankEntity(e: Entity): boolean {
   return !e.name.trim() && !e.prose.trim() && !e.aliases.length && Object.values(e.values).every((v) => v == null || (Array.isArray(v) && !v.length));
@@ -75,12 +76,15 @@ export function EntityEditor({ id, typeId, parentId }: { id?: string; typeId?: s
     const msg = uses
       ? `Delete “${existing.name}”? ${uses} timeline entr${uses === 1 ? 'y has changes' : 'ies have changes'} for it; those changes will be flagged.`
       : `Delete “${existing.name}”?`;
-    if (!confirm(msg)) return;
+    const hasMap = c.mapByLocation.has(existing.id);
+    if (!confirm(hasMap ? `${msg} Its map, pins and room notes are deleted too.` : msg)) return;
     await close(`/type/${existing.typeId}`, async () => {
       // Children of a deleted location move up to its parent.
       const kids = c.entities.filter((e) => e.parentId === existing.id);
       for (const k of kids) await db.entities.put({ ...k, parentId: existing.parentId });
       await db.entities.delete(existing.id);
+      const map = c.mapByLocation.get(existing.id);
+      if (map) await deleteMap(map);
     });
   };
 

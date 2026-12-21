@@ -1,10 +1,11 @@
 import { db } from '../lib/db';
-import { entryText } from '../lib/types';
+import { entryText, type Draft } from '../lib/types';
 import { href } from '../router';
-import { useCampaign } from '../store';
+import { useCampaign, type Campaign } from '../store';
 
 export function DraftsPage() {
   const c = useCampaign();
+  const describe = (d: Draft) => describeDraft(c, d);
   return (
     <div className="page">
       <div className="page-head">
@@ -28,15 +29,7 @@ export function DraftsPage() {
           </thead>
           <tbody>
             {c.drafts.map((d) => {
-              const label =
-                d.kind === 'entity'
-                  ? d.data.name.trim() || `Untitled ${c.typeById.get(d.data.typeId)?.name ?? 'entry'}`
-                  : d.kind === 'thread'
-                    ? d.data.title.trim() || 'Untitled thread'
-                    : d.data.sessionName.trim() || entryText(d.data).slice(0, 50) || 'Untitled timeline entry';
-              const open = d.kind === 'entity' ? href.editEntity(d.id) : d.kind === 'thread' ? href.editThread(d.id) : href.editEntry(d.id);
-              const what =
-                d.kind === 'entity' ? (c.typeById.get(d.data.typeId)?.name ?? 'entry').toLowerCase() : d.kind === 'thread' ? 'thread' : d.data.kind;
+              const { label, open, what } = describe(d);
               return (
                 <tr key={d.id}>
                   <td>
@@ -65,4 +58,27 @@ export function DraftsPage() {
       )}
     </div>
   );
+}
+
+function describeDraft(c: Campaign, d: Draft): { label: string; open: string; what: string } {
+  switch (d.kind) {
+    case 'entity': {
+      const type = c.typeById.get(d.data.typeId)?.name ?? 'entry';
+      return { label: d.data.name.trim() || `Untitled ${type}`, open: href.editEntity(d.id), what: type.toLowerCase() };
+    }
+    case 'thread':
+      return { label: d.data.title.trim() || 'Untitled thread', open: href.editThread(d.id), what: 'thread' };
+    case 'timeline':
+      return {
+        label: d.data.sessionName.trim() || entryText(d.data).slice(0, 50) || 'Untitled timeline entry',
+        open: href.editEntry(d.id),
+        what: d.data.kind,
+      };
+    case 'map':
+      return {
+        label: `Map of ${c.entityById.get(d.data.locationId)?.name ?? '(deleted place)'}`,
+        open: href.editMap(d.data.locationId),
+        what: 'map',
+      };
+  }
 }

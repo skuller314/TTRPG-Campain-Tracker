@@ -4,9 +4,11 @@ import { DEFAULT_CALENDAR as cal } from './calendar';
 import { defaultTypes, TYPE_IDS } from './defaults';
 import { connections, derive, deriveBefore, descendants, presentAt } from './derive';
 import { migrate, type OldTimelineEntry } from './migrate';
-import { detectReferences } from './references';
+import { packBackup, unpackBackup } from './backup';
+import { nextLabel } from './maps';
+import { detectReferences, findMentions } from './references';
 import { searchEntities } from './search';
-import { entryRefs, entryText, type Block, type Change, type Entity, type EntityType, type GameDate, type Thread, type TimelineEntry, type Value } from './types';
+import { entryRefs, entryText, mapRefs, type MapDoc, type Pin, type Block, type Change, type Entity, type EntityType, type GameDate, type Thread, type TimelineEntry, type Value } from './types';
 
 const types = defaultTypes();
 let n = 0;
@@ -356,5 +358,51 @@ describe('migration v2 -> v3 (summaries become paragraphs only)', () => {
     const out = migrate({ types, entities, timeline: [entry], drafts: [{ id: 'o', kind: 'timeline', isNew: false, data: entry as TimelineEntry, updatedAt: 0 }] }, 2);
     expect(out.timeline[0].blocks[0].refs).toEqual([marty.id, varric.id]);
     expect(out.drafts[0].kind === 'timeline' && 'summary' in out.drafts[0].data).toBe(false);
+  });
+});
+
+describe('maps', () => {
+  const key = (label: string): Pin => ({ id: label, kind: 'key', x: 0, y: 0, label, title: '', text: '', refs: [] });
+  it('suggests the next key label after the last one added', () => {
+    expect(nextLabel([])).toBe('1');
+    expect(nextLabel([key('1'), key('2')])).toBe('3');
+    expect(nextLabel([key('9')])).toBe('10');
+    expect(nextLabel([key('C')])).toBe('D');
+    expect(nextLabel([key('Z')])).toBe('AA');
+    expect(nextLabel([key('AZ')])).toBe('BA');
+    expect(nextLabel([key('b')])).toBe('c');
+    expect(nextLabel([key('B7')])).toBe('B8');
+    expect(nextLabel([key('1'), { id: 'p', kind: 'place', x: 0, y: 0, entityId: 'e' }])).toBe('2');
+  });
+  it('rolls up the entries named in room notes', () => {
+    const map: MapDoc = {
+      id: 'm', locationId: town.id, createdAt: 0, updatedAt: 0,
+      pins: [{ ...key('A'), refs: [varric.id] } as Pin, { ...key('B'), refs: [varric.id, circle.id] } as Pin],
+    };
+    expect(mapRefs(map)).toEqual([varric.id, circle.id]);
+  });
+  it('finds where names occur, for linking text', () => {
+    expect(findMentions('Varric meets Marty at Thornwall Market.', entities)).toEqual([
+      { id: varric.id, start: 0, end: 6 },
+      { id: marty.id, start: 13, end: 18 },
+      { id: market.id, start: 22, end: 38 },
+    ]);
+  });
+});
+
+describe('backups', () => {
+  it('round-trips campaign data and images byte-for-byte in a zip', () => {
+    const bytes = new Uint8Array([137, 80, 78, 71, 0, 255, 1, 2]);
+    const img = { id: 'm1', name: 'Crypt Level 1.PNG', type: 'image/png', width: 800, height: 600, bytes };
+    const zip = packBackup({ format: 'ttrpg-campaign-tracker', version: 5 }, [img]);
+    const out = unpackBackup(zip);
+    expect((out.data as { version: number }).version).toBe(5);
+    expect(out.images).toHaveLength(1);
+    expect(out.images[0]).toMatchObject({ id: 'm1', name: 'Crypt Level 1.PNG', type: 'image/png', width: 800, height: 600 });
+    expect([...out.images[0].bytes]).toEqual([...bytes]);
+  });
+  it('still reads a plain JSON backup from older versions', () => {
+    const json = new TextEncoder().encode(JSON.stringify({ format: 'ttrpg-campaign-tracker', version: 3 }));
+    expect(unpackBackup(json)).toEqual({ data: { format: 'ttrpg-campaign-tracker', version: 3 }, images: [] });
   });
 });

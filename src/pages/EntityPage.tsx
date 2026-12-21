@@ -14,7 +14,8 @@ import {
   entryLabel,
 } from '../components/common';
 import { ancestors, locationField, presentAt, type HistoryItem, type ThreadState, type WhereaboutsItem } from '../lib/derive';
-import { pushTo, type Entity, type TimelineEntry } from '../lib/types';
+import { mapRefs, pushTo, type Entity, type TimelineEntry } from '../lib/types';
+import { MapCard } from './MapPages';
 import { href } from '../router';
 import { useCampaign } from '../store';
 
@@ -74,6 +75,9 @@ export function EntityPage({ id }: { id: string }) {
   const staticFields = type?.fields.filter((f) => !f.tracked) ?? [];
   const trackedFields = type?.fields.filter((f) => f.tracked) ?? [];
   const chain = ancestors(c.entityById, entity);
+  const map = c.mapByLocation.get(entity.id);
+  // Names in the map's room notes count as named by this place.
+  const ownRefs = [...new Set([...entity.refs, ...(map ? mapRefs(map) : [])])];
   const present = type?.hierarchical ? presentAt(c.entities, c.derived.where, entity.id) : [];
   const conns = c.conns.get(entity.id) ?? [];
   const refBy = c.referencedBy.get(entity.id) ?? { entities: [], timeline: [] };
@@ -168,16 +172,16 @@ export function EntityPage({ id }: { id: string }) {
 
           <section className="refs">
             <h2>References</h2>
-            {entity.refs.length ? (
+            {ownRefs.length ? (
               <ul className="ref-list">
-                {entity.refs.map((r) => (
+                {ownRefs.map((r) => (
                   <li key={r}>
                     <EntityLink id={r} /> {c.entityById.get(r) && <TypeTag typeId={c.entityById.get(r)!.typeId} />}
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="muted small">No other entries are named in this description.</p>
+              <p className="muted small">No other entries are named in this description{map ? ' or its map' : ''}.</p>
             )}
             <h2>Referenced by</h2>
             {refBy.entities.length + refBy.timeline.length ? (
@@ -200,6 +204,7 @@ export function EntityPage({ id }: { id: string }) {
         </div>
 
         <aside className="side-col">
+          {type?.hierarchical && <MapCard location={entity} />}
           {staticFields.length > 0 && (
             <section className="card">
               <h3>Details</h3>

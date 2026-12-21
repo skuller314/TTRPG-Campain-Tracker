@@ -296,3 +296,34 @@ ol.story { list-style: none; padding: 0; margin: 8px 0 0; }
 ul.sides li { padding: 6px 0; border-bottom: 1px solid var(--border); }
 ul.sides li:last-child { border-bottom: none; }
 @media (max-width: 900px) { .block-row { grid-template-columns: 1fr; } }
+
+/* ---- maps */
+.map-page { max-width: none; }
+.map-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; align-items: start; }
+.map-viewer { position: relative; height: calc(100vh - 190px); min-height: 360px; background: #0f1013; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.map-box { position: absolute; inset: 0; overflow: hidden; touch-action: none; cursor: grab; user-select: none; }
+.map-box:active { cursor: grabbing; }
+.map-viewer.editing .map-box { cursor: crosshair; }
+.map-layer { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.map-layer img { display: block; pointer-events: none; }
+.map-zoom { position: absolute; right: 8px; top: 8px; display: flex; gap: 4px; }
+.map-pin { position: absolute; display: flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
+.map-viewer.editing .map-pin { cursor: move; }
+.pin-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); border: 2px solid #111; box-shadow: 0 0 0 1px var(--accent); }
+.pin-name { background: rgba(15, 16, 19, 0.85); color: var(--text); padding: 1px 6px; border-radius: 4px; font-size: 13px; }
+.pin-key { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; padding: 0 5px; border-radius: 12px; background: var(--accent-2); color: #111; font-weight: 700; font-size: 13px; border: 2px solid #111; }
+.map-pin.selected .pin-key, .map-pin.selected .pin-dot { outline: 3px solid var(--warn); outline-offset: 1px; }
+.map-pin.selected .pin-name { outline: 1px solid var(--warn); }
+.pin-pending .pin-dot { background: var(--warn); box-shadow: 0 0 0 4px rgba(232, 184, 74, 0.35); }
+.map-side .card { margin-top: 0; }
+.map-side h3 .pin-key { margin-right: 4px; }
+.key-list { list-style: none; padding: 0; margin: 0 0 12px; }
+.key-list button { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 1px solid transparent; border-radius: var(--radius); padding: 3px 4px; cursor: pointer; text-align: left; }
+.key-list button:hover { background: var(--panel-2); }
+.key-list li.selected button, ul.plain li.selected { border-color: var(--warn); }
+.map-card .map-thumb { display: block; width: 100%; max-height: 180px; object-fit: cover; border-radius: var(--radius); border: 1px solid var(--border); }
+.pin-form label { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+.pin-form .pin-label-input input { width: 70px; }
+.pin-form .row { align-items: flex-end; }
+@media (max-width: 900px) { .map-layout { grid-template-columns: 1fr; } }
+.room h3 { text-transform: none; letter-spacing: 0; color: var(--text); font-size: 1.1rem; display: flex; align-items: center; gap: 6px; }

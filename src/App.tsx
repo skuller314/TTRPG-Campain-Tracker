@@ -10,6 +10,7 @@ import { TimelineEditor } from './pages/TimelineEditor';
 import { ThreadEditor, ThreadPage, ThreadsPage } from './pages/ThreadPages';
 import { DraftsPage } from './pages/DraftsPage';
 import { HomePage } from './pages/HomePage';
+import { MapEditor, MapPage } from './pages/MapPages';
 import { TimelineEntryPage, TimelinePage } from './pages/TimelinePages';
 import { TypeListPage } from './pages/TypeListPage';
 import { href, useRoute, type Route } from './router';
@@ -32,6 +33,8 @@ function Page({ route, readOnly }: { route: Route; readOnly: boolean }) {
   if (a === 'timeline' && b && c === 'edit') return <TimelineEditor key={'edit' + b} id={b} />;
   if (a === 'timeline' && b) return <TimelineEntryPage key={b} id={b} />;
   if (a === 'timeline') return <TimelinePage />;
+  if (a === 'map' && b && c === 'edit') return <MapEditor key={'edit-map' + b} locationId={b} />;
+  if (a === 'map' && b) return <MapPage key={'map' + b} locationId={b} />;
   if (a === 'setup') return <SetupPage />;
   return <HomePage />;
 }

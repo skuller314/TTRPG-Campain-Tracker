@@ -3,7 +3,7 @@ import { clampDate, formatDate, weekdayOf } from '../lib/calendar';
 import { db } from '../lib/db';
 import type { Whereabouts } from '../lib/derive';
 import { searchEntities } from '../lib/search';
-import { asList, entryText, type Change, type Entity, type FieldDef, type FieldState, type GameDate, type TimelineEntry, type Value } from '../lib/types';
+import { asList, entryText, type Change, type Draft, type Entity, type FieldDef, type FieldState, type GameDate, type TimelineEntry, type Value } from '../lib/types';
 import { href } from '../router';
 import { useCampaign } from '../store';
 
@@ -468,11 +468,13 @@ export function ChangeText({ change }: { change: Change }) {
 }
 
 /** Shown on a page whose entry, timeline entry or thread has unsaved draft edits. */
-export function DraftBanner({ id, kind }: { id: string; kind: 'entity' | 'timeline' | 'thread' }) {
+export function DraftBanner({ id, kind }: { id: string; kind: Draft['kind'] }) {
   const c = useCampaign();
-  if (!c.draftById.has(id)) return null;
-  const label = { entity: 'entry', timeline: 'timeline entry', thread: 'thread' }[kind];
-  const resume = { entity: href.editEntity, timeline: href.editEntry, thread: href.editThread }[kind](id);
+  const draft = c.draftById.get(id);
+  if (!draft) return null;
+  const label = { entity: 'entry', timeline: 'timeline entry', thread: 'thread', map: 'map' }[kind];
+  const resume =
+    draft.kind === 'map' ? href.editMap(draft.data.locationId) : { entity: href.editEntity, timeline: href.editEntry, thread: href.editThread }[draft.kind](id);
   return (
     <div className="card notice row">
       <span>You have unsaved draft edits to this {label}.</span>
@@ -502,7 +504,7 @@ export function EditorActions({
   onDiscard: () => void;
   /** only for something already committed */
   onDelete?: () => void;
-  deleteLabel: string;
+  deleteLabel?: string;
 }) {
   return (
     <div className="actions">

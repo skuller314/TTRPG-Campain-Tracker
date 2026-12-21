@@ -150,6 +150,41 @@ export interface Settings {
   schemaVersion?: number;
 }
 
+/** A spot on a map: a place (a Location entry) or a keyed room whose notes live in the map. */
+export type Pin =
+  | { id: string; kind: 'place'; x: number; y: number; entityId: string }
+  | {
+      id: string;
+      kind: 'key';
+      x: number;
+      y: number;
+      label: string;
+      title: string;
+      text: string;
+      /** entity ids named in title or text when last committed */
+      refs: string[];
+    };
+
+/** A location's map (at most one per location). */
+export interface MapDoc {
+  id: string;
+  locationId: string;
+  /** x and y are fractions (0–1) of the image's width and height */
+  pins: Pin[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** The uploaded map image, kept byte-for-byte as uploaded (id = the map's id). */
+export interface MapImage {
+  id: string;
+  blob: Blob;
+  name: string;
+  type: string;
+  width: number;
+  height: number;
+}
+
 /**
  * Work in progress. Exactly one per entry (keyed by the entry's id). Drafts live in their own
  * table: they are never searched, auto-linked, or applied to the timeline until committed.
@@ -157,7 +192,8 @@ export interface Settings {
 export type Draft =
   | { id: string; kind: 'entity'; isNew: boolean; data: Entity; updatedAt: number }
   | { id: string; kind: 'timeline'; isNew: boolean; data: TimelineEntry; updatedAt: number }
-  | { id: string; kind: 'thread'; isNew: boolean; data: Thread; updatedAt: number };
+  | { id: string; kind: 'thread'; isNew: boolean; data: Thread; updatedAt: number }
+  | { id: string; kind: 'map'; isNew: boolean; data: MapDoc; updatedAt: number };
 
 /** An entry's summary as one text: its paragraphs separated by blank lines. */
 export function entryText(entry: Pick<TimelineEntry, 'blocks'>): string {
@@ -177,6 +213,11 @@ export function sameValue(a: Value | null | undefined, b: Value | null | undefin
   if (!a || !b) return !a && !b;
   if (a.t !== b.t) return false;
   return a.t === 'ref' ? a.id === (b as { id: string }).id : a.v.trim().toLowerCase() === (b as { v: string }).v.trim().toLowerCase();
+}
+
+/** Entries named in a map's room notes; they count as named by the map's location. */
+export function mapRefs(map: MapDoc): string[] {
+  return [...new Set(map.pins.flatMap((p) => (p.kind === 'key' ? p.refs : [])))];
 }
 
 /** A field state as a list (multi fields), whatever shape it was stored in. */

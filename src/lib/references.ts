@@ -9,16 +9,16 @@ function isWordChar(ch: string | undefined): boolean {
   return !!ch && WORD.test(ch);
 }
 
-export function detectReferences(
+/** Where entry names occur in the text (whole words, longest name first, no overlaps), in text order. */
+export function findMentions(
   text: string,
   entities: Pick<Entity, 'id' | 'name'>[],
   selfId?: string,
-): string[] {
+): { id: string; start: number; end: number }[] {
   if (!text.trim()) return [];
   const lower = text.toLowerCase();
   const taken = new Uint8Array(text.length);
-  const found: string[] = [];
-  const seen = new Set<string>();
+  const found: { id: string; start: number; end: number }[] = [];
   const candidates = entities
     .filter((e) => e.id !== selfId && e.name.trim().length > 0)
     .map((e) => ({ id: e.id, needle: e.name.trim().toLowerCase() }))
@@ -39,20 +39,15 @@ export function detectReferences(
         after = ' ';
       }
       if (isWordChar(before) || isWordChar(after)) continue;
-      let overlap = false;
-      for (let i = at; i < end; i++) if (taken[i]) { overlap = true; break; }
-      if (overlap) continue;
-      for (let i = at; i < end; i++) taken[i] = 1;
-      if (!seen.has(id)) {
-        seen.add(id);
-        found.push(id);
-      }
+      if (taken.subarray(at, end).some((x) => x)) continue;
+      taken.fill(1, at, end);
+      found.push({ id, start: at, end });
     }
   }
-  // Keep the order in which names first appear in the text.
-  const firstPos = new Map<string, number>();
-  for (const { id, needle } of candidates) {
-    if (seen.has(id)) firstPos.set(id, lower.indexOf(needle));
-  }
-  return found.sort((a, b) => (firstPos.get(a) ?? 0) - (firstPos.get(b) ?? 0));
+  return found.sort((a, b) => a.start - b.start);
+}
+
+/** Ids of the entries named in the text, in the order they first appear. */
+export function detectReferences(text: string, entities: Pick<Entity, 'id' | 'name'>[], selfId?: string): string[] {
+  return [...new Set(findMentions(text, entities, selfId).map((m) => m.id))];
 }
